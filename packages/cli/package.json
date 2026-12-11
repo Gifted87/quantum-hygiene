@@ -1,0 +1,21 @@
+{
+  "name": "@quantum-hygiene/cli",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": {
+    "quantum-hygiene": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node ./dist/index.js"
+  },
+  "dependencies": {
+    "@quantum-hygiene/core": "*",
+    "chalk": "^5.3.0",
+    "commander": "^12.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}
