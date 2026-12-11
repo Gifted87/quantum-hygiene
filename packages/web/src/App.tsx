@@ -355,6 +355,51 @@ export default function App() {
           </Tabs>
         </div>
 
+        {/* Why Quantum Hygiene Matters */}
+        <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-3">
+          <Card>
+            <CardContent className="p-4">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                01 / The Immediate Risk
+              </div>
+              <div className="mt-1.5 text-sm font-semibold text-zinc-100">
+                Exposed Public Keys on Chain
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                Spending from a Bitcoin address or sending an EVM transaction (<span className="tabular-mono text-zinc-300">nonce &gt; 0</span>) permanently reveals your <span className="tabular-mono text-zinc-300">secp256k1</span> public key—making remaining funds vulnerable to Shor&apos;s algorithm.
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                02 / Defense at Rest
+              </div>
+              <div className="mt-1.5 text-sm font-semibold text-zinc-100">
+                Hashed Addresses Are Safe
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                Unspent <span className="tabular-mono text-zinc-300">P2WPKH</span>/<span className="tabular-mono text-zinc-300">P2PKH</span> outputs and fresh <span className="tabular-mono text-zinc-300">nonce = 0</span> EVM accounts only expose a cryptographic hash on-chain. Rotating exposed funds to fresh addresses restores protection today.
+              </p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="p-4">
+              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                03 / Non-Custodial Sweep
+              </div>
+              <div className="mt-1.5 text-sm font-semibold text-zinc-100">
+                Zero Private Key Exposure
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
+                Audit any <span className="tabular-mono text-zinc-300">xpub</span>, address list, or wallet locally and export a hardware-wallet-ready <span className="tabular-mono text-zinc-300">BIP174 PSBT</span> or <span className="tabular-mono text-zinc-300">Safe Batch JSON</span> to sign offline.
+              </p>
+            </CardContent>
+          </Card>
+        </div>
+
         {/* Scanner Card */}
         <Card className="mb-5">
           <CardHeader className="flex-row items-center justify-between space-y-0">
