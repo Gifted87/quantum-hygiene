@@ -3,6 +3,11 @@
 > **The "Have I Been Pwned" for Post-Quantum Cryptocurrency Security.**
 > Check if your Bitcoin or Ethereum address has an exposed `secp256k1` public key on-chain, get alerted automatically via **Notify Me** if exposure changes or fees drop, verify **NIST FIPS 204 (`ML-DSA-65`)** Hygiene Certificates, and sweep exposed funds into fresh single-use addresses with a **100% client-side, zero-private-key** 3-step wallet-guided workflow.
 
+### Live Deployment
+- **Web App (Vercel):** https://quantum-hygiene.vercel.app
+- **Hosted API & Watchtower (Render):** https://quantum-hygiene-api.onrender.com
+- **Source Code:** https://github.com/Gifted87/quantum-hygiene
+
 ---
 
 ## Why This Exists
@@ -102,24 +107,22 @@ npm run cli -- sweep --chain btc --xpub zpub6r... --privacy-mode one-to-one --to
 
 > **Important:** You **cannot** host `packages/server` on Vercel Serverless Functions because it relies on a **persistent SQLite database (`node:sqlite` WAL file)** and a **long-running 30-minute Watchtower background scheduler**. Serverless platforms wipe `/tmp` and freeze processes between requests.
 
-### Option A (Recommended): Deploy Backend on Your Server + Frontend on Vercel
-1. **Deploy `packages/server` first** on a persistent server/VPS, **Fly.io**, **Railway**, or **Render** (using the included `Dockerfile` and mounting a persistent volume at `/data`):
+### Option A (Live Setup): Render Backend + Vercel Frontend
+1. **Deploy `packages/server` on Render** (using `./Dockerfile` or `deploy/render.yaml`):
    ```bash
-   docker build -t quantum-hygiene .
-   docker run -d --name quantum-hygiene -p 8787:8787 \
-     -v qh_data:/data \
-     -e QH_DB_PATH=/data/quantum-hygiene.db \
-     -e QH_PUBLIC_URL=https://your-frontend.vercel.app \
-     -e RESEND_API_KEY=re_xxxxxxxxx \
-     -e QH_FROM_EMAIL="Quantum Hygiene <alerts@yourdomain.com>" \
-     -e WATCHTOWER_INTERVAL_MINS=30 \
-     quantum-hygiene
+   render services create --name quantum-hygiene-api --type web_service \
+     --repo https://github.com/Gifted87/quantum-hygiene --branch main \
+     --runtime docker --plan free --health-check-path /api/stats/global \
+     --env-var PORT=8787 --env-var NODE_ENV=production \
+     --env-var QH_DB_PATH=/tmp/quantum-hygiene.db \
+     --env-var WATCHTOWER_INTERVAL_MINS=30 --confirm
    ```
-   Expose port `8787` behind HTTPS (e.g., `https://api.yourdomain.com` via Caddy, Nginx, or Cloudflare Tunnel).
+   Set `QH_PUBLIC_URL=https://quantum-hygiene.vercel.app`, `RESEND_API_KEY`, and `QH_FROM_EMAIL` in Render's Environment settings. *(Upgrade to Render Starter + attach a 1 GB persistent disk at `/data` with `QH_DB_PATH=/data/quantum-hygiene.db` for permanent SQLite storage.)*
 2. **Deploy `packages/web` on Vercel:**
-   - Import the repo in Vercel and set **Build Command** to `npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/web` and **Output Directory** to `packages/web/dist`.
-   - Set Environment Variable: `VITE_API_BASE_URL=https://api.yourdomain.com`.
-   - Optional: add a `vercel.json` rewrite for `/v1/*` and `/api/*` → `https://api.yourdomain.com/:path*` so email confirm/unsubscribe links on `QH_PUBLIC_URL` route seamlessly to your backend.
+   `vercel.json` is preconfigured to build `@quantum-hygiene/core` + `@quantum-hygiene/web` and proxy `/api/*` and `/v1/*` directly to `https://quantum-hygiene-api.onrender.com` (`.vercelignore` excludes backend/Docker files):
+   ```bash
+   vercel --prod --yes
+   ```
 
 ### Option B: Single Server / Docker + Litestream
 Run the `Dockerfile` on a single VPS/Fly.io machine behind Caddy/Nginx (serving `packages/web/dist` as static files and proxying `/api` + `/v1` to `localhost:8787`), paired with `litestream.yml` for continuous 10-second SQLite WAL backups to Cloudflare R2 or AWS S3.
