@@ -468,40 +468,6 @@ export default function App() {
                 Free, no sign-up. We never ask for a private key or seed phrase.
               </p>
 
-              {/* Safe at Rest vs Exposed — Plain-English Comparison Cards */}
-              <div className="mx-auto mt-10 grid max-w-2xl grid-cols-1 sm:grid-cols-2 gap-4 text-left">
-                <div className="rounded-xl border border-emerald-500/25 bg-[#0D1F2D]/80 p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-emerald-300">Safe at rest</span>
-                    <code className="rounded bg-emerald-950/80 border border-emerald-500/30 px-2 py-0.5 text-[11px] text-emerald-200">
-                      hash(public key)
-                    </code>
-                  </div>
-                  <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300">
-                    An address that has never sent funds usually shows only a hash. Your public key
-                    stays hidden.
-                  </p>
-                </div>
-
-                <div className="rounded-xl border border-rose-500/25 bg-[#1D1524]/80 p-5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-rose-300">Exposed</span>
-                    <code className="rounded bg-rose-950/80 border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-200">
-                      public key, visible to anyone
-                    </code>
-                  </div>
-                  <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300">
-                    Sending from an address normally publishes its key. Some types, like Taproot,
-                    show it from the start.
-                  </p>
-                </div>
-              </div>
-
-              <p className="mx-auto mt-6 max-w-2xl text-xs sm:text-sm text-slate-400 leading-relaxed">
-                No known quantum computer can break these keys today. If yours is exposed, we guide
-                you through moving funds, signed in your own wallet.
-              </p>
-
               {searchError && (
                 <div className="mx-auto mt-6 max-w-xl rounded bg-red-950/80 border border-red-500/40 px-4 py-3 text-sm text-red-200">
                   {searchError}
@@ -690,6 +656,42 @@ export default function App() {
               </section>
             </>
           )}
+
+          {/* Safe at Rest vs Exposed — Plain-English Comparison Cards (below check results) */}
+          <section className="mx-auto max-w-3xl px-4 sm:px-6 py-10 text-center">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+              <div className="rounded-xl border border-emerald-500/25 bg-[#0D1F2D]/80 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-emerald-300">Safe at rest</span>
+                  <code className="rounded bg-emerald-950/80 border border-emerald-500/30 px-2 py-0.5 text-[11px] text-emerald-200">
+                    hash(public key)
+                  </code>
+                </div>
+                <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300">
+                  An address that has never sent funds usually shows only a hash. Your public key
+                  stays hidden.
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-rose-500/25 bg-[#1D1524]/80 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-rose-300">Exposed</span>
+                  <code className="rounded bg-rose-950/80 border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-200">
+                    public key, visible to anyone
+                  </code>
+                </div>
+                <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300">
+                  Sending from an address normally publishes its key. Some types, like Taproot,
+                  show it from the start.
+                </p>
+              </div>
+            </div>
+
+            <p className="mx-auto mt-6 max-w-2xl text-xs sm:text-sm text-slate-400 leading-relaxed">
+              No known quantum computer can break these keys today. If yours is exposed, we guide
+              you through moving funds, signed in your own wallet.
+            </p>
+          </section>
 
           {/* HIBP-Style Full-Width 4 Big Numbers Strip */}
           <section className="border-y border-slate-800 bg-[#0D1520] px-4 sm:px-5 py-8 sm:py-10">
