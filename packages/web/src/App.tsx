@@ -261,9 +261,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPage('home')}
-            className="flex items-center gap-2 text-left hover:opacity-90"
+            className="flex items-center gap-2.5 text-left hover:opacity-90"
           >
-            <span className="tabular-mono text-base font-bold text-[#38BDF8]">';--</span>
+            <img src="/favicon.svg" alt="Quantum Hygiene logo" className="h-7 w-7 rounded-md" />
             <span className="text-base font-extrabold tracking-tight text-white">
               quantum hygiene
             </span>
@@ -318,9 +318,13 @@ export default function App() {
           {/* Iconic Centered HIBP Hero Stage */}
           <section className="hibp-stage px-5 pt-14 pb-16 text-center">
             <div className="mx-auto max-w-3xl">
-              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
-                <span className="tabular-mono text-[#38BDF8] font-bold mr-2">';--</span>
-                quantum hygiene
+              <h1 className="flex items-center justify-center gap-3 text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
+                <img
+                  src="/favicon.svg"
+                  alt=""
+                  className="h-11 w-11 sm:h-14 sm:w-14 rounded-xl shadow-lg"
+                />
+                <span>quantum hygiene</span>
               </h1>
               <p className="mt-4 text-base sm:text-lg text-slate-300 font-normal">
                 Check if your Bitcoin or Ethereum address has an exposed public key on-chain
@@ -1180,8 +1184,9 @@ export default function App() {
       {/* Clean HIBP-Style Footer */}
       <footer className="border-t border-slate-800/80 bg-[#0D1520] px-5 py-8 text-xs text-slate-400">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4">
-          <div>
-            <strong className="text-slate-200">';-- quantum hygiene</strong> — Non-Custodial Public-Key Exposure Checker &amp; Address Rotation
+          <div className="flex items-center gap-2">
+            <img src="/favicon.svg" alt="" className="h-5 w-5 rounded" />
+            <strong className="text-slate-200">quantum hygiene</strong> — Non-Custodial Public-Key Exposure Checker &amp; Address Rotation
           </div>
           <div className="flex items-center gap-5">
             <span>Zero Private Keys</span>
