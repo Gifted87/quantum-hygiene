@@ -79,14 +79,16 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     return rec.count <= limit;
   }
 
-  function resolveWorkspaceContext(c: { req: { header: (name: string) => string | undefined } }): {
+  async function resolveWorkspaceContext(c: {
+    req: { header: (name: string) => string | undefined };
+  }): Promise<{
     workspaceId: string;
     userId: string;
     authenticated: boolean;
-  } {
+  }> {
     const apiKey = c.req.header('x-api-key');
     if (apiKey) {
-      const verified = store.verifyApiKey(apiKey);
+      const verified = await store.verifyApiKey(apiKey);
       if (verified) {
         return {
           workspaceId: verified.workspaceId,
@@ -125,7 +127,10 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
       status: 'ok',
       version: '2.0.0',
       pqcAlgorithms: ['ML-DSA-65 (FIPS 204)', 'X25519+ML-KEM-768 (FIPS 203)', 'SHA3-256'],
-      storage: 'SQLite WAL (watch-only, zero private keys)',
+      storage:
+        store.dialect === 'postgres'
+          ? 'Supabase PostgreSQL (watch-only, zero private keys)'
+          : 'SQLite WAL (watch-only, zero private keys)',
     })
   );
 
@@ -137,7 +142,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     })
   );
 
-  app.get('/api/stats/global', (c) => c.json(store.getGlobalMetrics()));
+  app.get('/api/stats/global', async (c) => c.json(await store.getGlobalMetrics()));
 
   // Live Fee Endpoints
   app.get('/v1/fees/btc', async (c) => {
@@ -179,7 +184,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
         rpcUrl?: string;
       };
 
-      const ctx = resolveWorkspaceContext(c);
+      const ctx = await resolveWorkspaceContext(c);
       const detected = detectSmartInput(body.input, body.evmNetwork || 'ethereum');
 
       let report;
@@ -208,7 +213,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
         });
       }
 
-      const { auditId, attestation } = store.saveAuditRun({
+      const { auditId, attestation } = await store.saveAuditRun({
         report,
         workspaceId: body.saveToWorkspace === false ? null : ctx.workspaceId,
         isPublicCert: true,
@@ -232,8 +237,8 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
       const address = c.req.param('address');
       const network = (c.req.query('network') as BtcNetwork) || 'mainnet';
       const report = await scanBtcAddresses({ addresses: [address], network });
-      const ctx = resolveWorkspaceContext(c);
-      const { auditId, attestation } = store.saveAuditRun({ report, workspaceId: ctx.workspaceId });
+      const ctx = await resolveWorkspaceContext(c);
+      const { auditId, attestation } = await store.saveAuditRun({ report, workspaceId: ctx.workspaceId });
       return c.json({ auditId, report, attestation });
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -245,8 +250,8 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
       const target = c.req.param('addressOrEns');
       const network = (c.req.query('network') as EvmNetwork) || 'ethereum';
       const report = await scanEvmAddresses({ addresses: [target], network });
-      const ctx = resolveWorkspaceContext(c);
-      const { auditId, attestation } = store.saveAuditRun({ report, workspaceId: ctx.workspaceId });
+      const ctx = await resolveWorkspaceContext(c);
+      const { auditId, attestation } = await store.saveAuditRun({ report, workspaceId: ctx.workspaceId });
       return c.json({ auditId, report, attestation });
     } catch (err) {
       return c.json({ error: (err as Error).message }, 400);
@@ -283,8 +288,8 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
   });
 
   // Public Shareable ML-DSA-65 Attestation Certificate
-  app.get('/v1/attestations/:auditId', (c) => {
-    const audit = store.getAuditById(c.req.param('auditId'));
+  app.get('/v1/attestations/:auditId', async (c) => {
+    const audit = await store.getAuditById(c.req.param('auditId'));
     if (!audit) return c.json({ error: 'Attestation not found.' }, 404);
     const attestation = {
       algorithm: 'ML-DSA-65' as const,
@@ -351,14 +356,14 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
         return c.json({ error: 'Too many requests for this email. Try again in an hour.' }, 429);
       }
 
-      const user = store.getOrCreateUserByEmail(email);
+      const user = await store.getOrCreateUserByEmail(email);
       const watchTarget = detected ? detected.values.join(',') : null;
       const rawToken = crypto.randomBytes(24).toString('hex');
       const tokenSha3 = sha3Hex(rawToken);
       const confirmUrl = `${publicBaseUrl()}/v1/notify/confirm?token=${rawToken}`;
       const ruleText = describeRule(ruleType, chain, body.thresholdValue);
 
-      const existing = store.findPendingDuplicateSubscription({
+      const existing = await store.findPendingDuplicateSubscription({
         destination: email,
         ruleType,
         chain,
@@ -384,31 +389,35 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
 
       if (existing) {
         subId = existing.id as string;
-        store.replaceConfirmToken(subId, tokenSha3);
+        await store.replaceConfirmToken(subId, tokenSha3);
       } else {
         let walletId: string | null = null;
         if (detected) {
-          walletId = store.saveWallet({
-            workspaceId: user.workspaceId,
-            label: `Watched ${address.slice(0, 12)}...`,
-            chain: detected.chain,
-            network: detected.network,
-            sourceType: detected.mode === 'xpub' ? 'xpub' : 'address_list',
-            xpubOrDescriptor: detected.mode === 'xpub' ? detected.values[0] : undefined,
-            addresses: detected.mode === 'xpub' ? undefined : detected.values,
-          }).id;
+          walletId = (
+            await store.saveWallet({
+              workspaceId: user.workspaceId,
+              label: `Watched ${address.slice(0, 12)}...`,
+              chain: detected.chain,
+              network: detected.network,
+              sourceType: detected.mode === 'xpub' ? 'xpub' : 'address_list',
+              xpubOrDescriptor: detected.mode === 'xpub' ? detected.values[0] : undefined,
+              addresses: detected.mode === 'xpub' ? undefined : detected.values,
+            })
+          ).id;
         }
-        subId = store.createAlertSubscription({
-          workspaceId: user.workspaceId,
-          ruleType,
-          chain,
-          thresholdValue: ruleType === 'low_fee_window' ? Number(body.thresholdValue) : undefined,
-          channel: 'email',
-          destination: email,
-          walletId,
-          verified: false,
-          confirmTokenSha3: tokenSha3,
-        }).id;
+        subId = (
+          await store.createAlertSubscription({
+            workspaceId: user.workspaceId,
+            ruleType,
+            chain,
+            thresholdValue: ruleType === 'low_fee_window' ? Number(body.thresholdValue) : undefined,
+            channel: 'email',
+            destination: email,
+            walletId,
+            verified: false,
+            confirmTokenSha3: tokenSha3,
+          })
+        ).id;
       }
 
       const delivery = await dispatchNotification({
@@ -444,7 +453,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
   // Double opt-in confirmation link (from email)
   app.get('/v1/notify/confirm', async (c) => {
     const token = c.req.query('token') || '';
-    const sub = token ? store.confirmSubscriptionByToken(token) : null;
+    const sub = token ? await store.confirmSubscriptionByToken(token) : null;
     if (!sub) {
       return c.redirect(`${publicBaseUrl()}/?notify=invalid`, 302);
     }
@@ -483,16 +492,16 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
   });
 
   // One-click unsubscribe (GET from email link, POST for RFC 8058 List-Unsubscribe-Post)
-  const handleUnsubscribe = (subId: string, token: string) =>
-    subId && token ? store.unsubscribeWithToken(subId, token) : false;
+  const handleUnsubscribe = async (subId: string, token: string) =>
+    subId && token ? await store.unsubscribeWithToken(subId, token) : false;
 
-  app.get('/v1/notify/unsubscribe', (c) => {
-    const ok = handleUnsubscribe(c.req.query('sub') || '', c.req.query('token') || '');
+  app.get('/v1/notify/unsubscribe', async (c) => {
+    const ok = await handleUnsubscribe(c.req.query('sub') || '', c.req.query('token') || '');
     return c.redirect(`${publicBaseUrl()}/?notify=${ok ? 'unsubscribed' : 'invalid'}`, 302);
   });
 
-  app.post('/v1/notify/unsubscribe', (c) => {
-    const ok = handleUnsubscribe(c.req.query('sub') || '', c.req.query('token') || '');
+  app.post('/v1/notify/unsubscribe', async (c) => {
+    const ok = await handleUnsubscribe(c.req.query('sub') || '', c.req.query('token') || '');
     return c.json({ ok }, ok ? 200 : 400);
   });
 
@@ -505,9 +514,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     const rawToken = crypto.randomBytes(24).toString('hex');
     const tokenSha3 = sha3Hex(rawToken);
     const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
-    store.db
-      .prepare('INSERT INTO magic_links (token_sha3, email, expires_at) VALUES (?, ?, ?)')
-      .run(tokenSha3, body.email.trim().toLowerCase(), expiresAt);
+    await store.createMagicLink(tokenSha3, body.email.trim().toLowerCase(), expiresAt);
 
     const delivery = await dispatchNotification({
       channel: 'email',
@@ -540,21 +547,13 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
   app.post('/api/auth/verify-magic-link', async (c) => {
     const body = (await c.req.json()) as { token: string };
     const tokenSha3 = sha3Hex((body.token || '').trim());
-    const row = store.db
-      .prepare(
-        'SELECT email, expires_at, consumed_at FROM magic_links WHERE token_sha3 = ?'
-      )
-      .get(tokenSha3) as { email: string; expires_at: string; consumed_at: string | null } | undefined;
+    const row = await store.consumeMagicLink(tokenSha3);
 
-    if (!row || row.consumed_at || new Date(row.expires_at).getTime() < Date.now()) {
+    if (!row) {
       return c.json({ error: 'Invalid or expired magic-link token.' }, 401);
     }
 
-    store.db
-      .prepare('UPDATE magic_links SET consumed_at = ? WHERE token_sha3 = ?')
-      .run(new Date().toISOString(), tokenSha3);
-
-    const user = store.getOrCreateUserByEmail(row.email);
+    const user = await store.getOrCreateUserByEmail(row.email);
     const sessionToken = signPqcSessionToken(
       { sub: user.id, ws: user.workspaceId, email: user.email, exp: Date.now() + 7 * 86400_000 },
       store.keys.mldsa.secretKeyHex
@@ -574,9 +573,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     }
     const nonce = crypto.randomBytes(16).toString('hex');
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
-    store.db
-      .prepare('INSERT INTO auth_challenges (nonce, address, expires_at) VALUES (?, ?, ?)')
-      .run(nonce, body.address.toLowerCase(), expiresAt);
+    await store.createAuthChallenge(nonce, body.address.toLowerCase(), expiresAt);
 
     return c.json({
       nonce,
@@ -586,11 +583,9 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
 
   app.post('/api/auth/wallet-verify', async (c) => {
     const body = (await c.req.json()) as { address: string; nonce: string; message: string; signature: string };
-    const row = store.db
-      .prepare('SELECT address, expires_at FROM auth_challenges WHERE nonce = ?')
-      .get(body.nonce) as { address: string; expires_at: string } | undefined;
+    const row = await store.consumeAuthChallenge(body.nonce);
 
-    if (!row || new Date(row.expires_at).getTime() < Date.now()) {
+    if (!row) {
       return c.json({ error: 'Invalid or expired challenge nonce.' }, 401);
     }
     try {
@@ -598,8 +593,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
       if (recovered.toLowerCase() !== row.address.toLowerCase()) {
         return c.json({ error: 'Signature does not match address.' }, 401);
       }
-      store.db.prepare('DELETE FROM auth_challenges WHERE nonce = ?').run(body.nonce);
-      const user = store.getOrCreateUserByWallet(recovered);
+      const user = await store.getOrCreateUserByWallet(recovered);
       const sessionToken = signPqcSessionToken(
         { sub: user.id, ws: user.workspaceId, wallet: user.walletAddress, exp: Date.now() + 7 * 86400_000 },
         store.keys.mldsa.secretKeyHex
@@ -610,39 +604,39 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     }
   });
 
-  app.get('/api/auth/me', (c) => {
-    const ctx = resolveWorkspaceContext(c);
+  app.get('/api/auth/me', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
     return c.json(ctx);
   });
 
   // Developer API Keys (HIBP Model)
-  app.get('/api/keys', (c) => {
-    const ctx = resolveWorkspaceContext(c);
-    return c.json({ keys: store.listApiKeys(ctx.workspaceId) });
+  app.get('/api/keys', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
+    return c.json({ keys: await store.listApiKeys(ctx.workspaceId) });
   });
 
   app.post('/api/keys', async (c) => {
-    const ctx = resolveWorkspaceContext(c);
+    const ctx = await resolveWorkspaceContext(c);
     const body = (await c.req.json()) as { name?: string };
-    const created = store.createApiKey(ctx.workspaceId, body.name?.trim() || 'Default API Key');
+    const created = await store.createApiKey(ctx.workspaceId, body.name?.trim() || 'Default API Key');
     return c.json(created, 201);
   });
 
-  app.delete('/api/keys/:id', (c) => {
-    const ctx = resolveWorkspaceContext(c);
-    store.revokeApiKey(ctx.workspaceId, c.req.param('id'));
+  app.delete('/api/keys/:id', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
+    await store.revokeApiKey(ctx.workspaceId, c.req.param('id'));
     return c.json({ ok: true });
   });
 
   // Workspace Watch-Only Wallets (CBOM) — supports Hybrid X25519+ML-KEM-768 Envelope!
-  app.get('/api/wallets', (c) => {
-    const ctx = resolveWorkspaceContext(c);
-    return c.json({ wallets: store.listWallets(ctx.workspaceId) });
+  app.get('/api/wallets', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
+    return c.json({ wallets: await store.listWallets(ctx.workspaceId) });
   });
 
   app.post('/api/wallets', async (c) => {
     try {
-      const ctx = resolveWorkspaceContext(c);
+      const ctx = await resolveWorkspaceContext(c);
       const rawBody = (await c.req.json()) as {
         envelope?: HybridKemEnvelope;
         label?: string;
@@ -661,7 +655,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
 
       if (!payload.input) return c.json({ error: 'Wallet input (address, xpub, or descriptor) is required.' }, 400);
       const detected = detectSmartInput(payload.input, payload.evmNetwork || 'ethereum');
-      const created = store.saveWallet({
+      const created = await store.saveWallet({
         workspaceId: ctx.workspaceId,
         label: payload.label?.trim() || `${detected.chain.toUpperCase()} ${detected.mode}`,
         chain: detected.chain,
@@ -681,17 +675,17 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     }
   });
 
-  app.delete('/api/wallets/:id', (c) => {
-    const ctx = resolveWorkspaceContext(c);
-    store.deleteWallet(ctx.workspaceId, c.req.param('id'));
+  app.delete('/api/wallets/:id', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
+    await store.deleteWallet(ctx.workspaceId, c.req.param('id'));
     return c.json({ ok: true });
   });
 
-  // Audit History (SQLite Hash-Chained)
-  app.get('/api/audits', (c) => {
-    const ctx = resolveWorkspaceContext(c);
+  // Audit History (Hash-Chained)
+  app.get('/api/audits', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
     const limit = Number(c.req.query('limit') || 25);
-    const runs = store.listAuditRuns(ctx.workspaceId, limit).map((r) => ({
+    const runs = (await store.listAuditRuns(ctx.workspaceId, limit)).map((r) => ({
       ...r,
       verified: verifyPqcAttestation(r.reportJson, {
         algorithm: 'ML-DSA-65',
@@ -707,14 +701,14 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
   });
 
   // Migration Plans (PSBT / EVM Batch Integrity Envelope)
-  app.get('/api/migrations', (c) => {
-    const ctx = resolveWorkspaceContext(c);
-    return c.json({ migrations: store.listMigrationPlans(ctx.workspaceId) });
+  app.get('/api/migrations', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
+    return c.json({ migrations: await store.listMigrationPlans(ctx.workspaceId) });
   });
 
   app.post('/api/migrations', async (c) => {
     try {
-      const ctx = resolveWorkspaceContext(c);
+      const ctx = await resolveWorkspaceContext(c);
       const body = (await c.req.json()) as {
         auditRunId?: string;
         chain: string;
@@ -727,7 +721,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
         payloadFormat: string;
         payloadText: string;
       };
-      const saved = store.saveMigrationPlan({
+      const saved = await store.saveMigrationPlan({
         workspaceId: ctx.workspaceId,
         ...body,
       });
@@ -738,23 +732,23 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
   });
 
   app.patch('/api/migrations/:id', async (c) => {
-    const ctx = resolveWorkspaceContext(c);
+    const ctx = await resolveWorkspaceContext(c);
     const body = (await c.req.json()) as { status: string; txids?: string[] };
-    store.updateMigrationStatus(ctx.workspaceId, c.req.param('id'), body.status, body.txids);
+    await store.updateMigrationStatus(ctx.workspaceId, c.req.param('id'), body.status, body.txids);
     return c.json({ ok: true });
   });
 
   // Watchtower Alert Subscriptions & Manual Trigger
-  app.get('/api/alerts', (c) => {
-    const ctx = resolveWorkspaceContext(c);
+  app.get('/api/alerts', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
     return c.json({
-      subscriptions: store.listAlertSubscriptions(ctx.workspaceId),
-      events: store.listAlertEvents(ctx.workspaceId),
+      subscriptions: await store.listAlertSubscriptions(ctx.workspaceId),
+      events: await store.listAlertEvents(ctx.workspaceId),
     });
   });
 
   app.post('/api/alerts', async (c) => {
-    const ctx = resolveWorkspaceContext(c);
+    const ctx = await resolveWorkspaceContext(c);
     const body = (await c.req.json()) as {
       ruleType: string;
       chain: string;
@@ -762,33 +756,34 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
       channel: string;
       destination: string;
     };
-    const sub = store.createAlertSubscription({
+    const sub = await store.createAlertSubscription({
       workspaceId: ctx.workspaceId,
       ...body,
     });
     return c.json(sub, 201);
   });
 
-  app.delete('/api/alerts/:id', (c) => {
-    const ctx = resolveWorkspaceContext(c);
-    store.deleteAlertSubscription(ctx.workspaceId, c.req.param('id'));
+  app.delete('/api/alerts/:id', async (c) => {
+    const ctx = await resolveWorkspaceContext(c);
+    await store.deleteAlertSubscription(ctx.workspaceId, c.req.param('id'));
     return c.json({ ok: true });
   });
 
   app.post('/api/watchtower/run', async (c) => {
-    const ctx = resolveWorkspaceContext(c);
+    const ctx = await resolveWorkspaceContext(c);
     const result = await runWatchtowerPass(store, ctx.workspaceId);
     return c.json(result);
   });
 
   // Public Health & Watchtower Status
-  app.get('/v1/health', (c) => {
+  app.get('/v1/health', async (c) => {
     const rawInterval = process.env.WATCHTOWER_INTERVAL_MINS;
     const watchtowerIntervalMins =
       rawInterval === undefined || rawInterval === '' ? 30 : Number(rawInterval);
-    const metrics = store.getGlobalMetrics();
+    const metrics = await store.getGlobalMetrics();
     return c.json({
       status: 'ok',
+      database: store.dialect,
       emailProvider: activeEmailProvider(),
       watchtowerIntervalMins,
       publicUrl: publicBaseUrl(),

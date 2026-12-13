@@ -8,6 +8,7 @@ import {
 } from '@quantum-hygiene/core';
 import { QuantumHygieneDb } from './db.js';
 import { createApp } from './app.js';
+import { toPostgresSql } from './sql-driver.js';
 import { NotificationPayload, runWatchtowerPass } from './watchtower.js';
 
 function btcReport(opts: { balance: number; incoming: number; outgoing: number; exposed: boolean }) {
@@ -35,7 +36,7 @@ function btcReport(opts: { balance: number; incoming: number; outgoing: number; 
 
 describe('Quantum Hygiene Hosted Server & SQLite PQC Persistence', () => {
   it('persists hash-chained ML-DSA-65 signed audit runs and serves verifiable certificates', async () => {
-    const store = new QuantumHygieneDb(':memory:');
+    const store = await QuantumHygieneDb.open({ dbPath: ':memory:' });
     const app = createApp(store);
 
     const report = buildScanReport({
@@ -58,7 +59,7 @@ describe('Quantum Hygiene Hosted Server & SQLite PQC Persistence', () => {
       ],
     });
 
-    const { auditId, attestation } = store.saveAuditRun({ report });
+    const { auditId, attestation } = await store.saveAuditRun({ report });
     assert.equal(verifyPqcAttestation(JSON.stringify(report), attestation), true);
 
     const res = await app.request(`/v1/attestations/${auditId}`);
@@ -67,11 +68,11 @@ describe('Quantum Hygiene Hosted Server & SQLite PQC Persistence', () => {
     assert.equal(data.verified, true);
     assert.equal(data.auditId, auditId);
 
-    store.close();
+    await store.close();
   });
 
   it('supports passwordless magic-link ML-DSA-65 auth, Developer API keys, and Hybrid ML-KEM-768 wallet onboarding', async () => {
-    const store = new QuantumHygieneDb(':memory:');
+    const store = await QuantumHygieneDb.open({ dbPath: ':memory:' });
     const app = createApp(store);
 
     // 1. Magic-link login -> ML-DSA-65 signed session token
@@ -135,11 +136,11 @@ describe('Quantum Hygiene Hosted Server & SQLite PQC Persistence', () => {
     const walData = (await walRes.json()) as { usedPqcEnvelope: boolean };
     assert.equal(walData.usedPqcEnvelope, true);
 
-    store.close();
+    await store.close();
   });
 
   it('Notify Me: double opt-in, change-only alerts, fee cooldown, and one-click unsubscribe', async () => {
-    const store = new QuantumHygieneDb(':memory:');
+    const store = await QuantumHygieneDb.open({ dbPath: ':memory:' });
     const app = createApp(store, { baselineOnConfirm: false });
     const sent: NotificationPayload[] = [];
     const notify = async (p: NotificationPayload) => {
@@ -245,6 +246,6 @@ describe('Quantum Hygiene Hosted Server & SQLite PQC Persistence', () => {
     r = await runWatchtowerPass(store, undefined, { fetchBtcFees, notify });
     assert.equal(r.triggeredAlerts, 0); // crossed again but within 24h cooldown
 
-    store.close();
+    await store.close();
   });
 });

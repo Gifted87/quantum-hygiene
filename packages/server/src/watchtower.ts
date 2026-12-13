@@ -337,7 +337,7 @@ export async function runWatchtowerPass(
   const workspaceId = typeof scope === 'string' ? scope : scope?.workspaceId;
   const scanWallet = deps.scanWallet ?? defaultScanWallet;
   const notify = deps.notify ?? dispatchNotification;
-  const subs = store.listActiveSubscriptions(workspaceId);
+  const subs = await store.listActiveSubscriptions(workspaceId);
 
   const result: WatchtowerResult = {
     checkedWallets: 0,
@@ -392,7 +392,7 @@ export async function runWatchtowerPass(
         const details =
           `${chainName} fees are now ${current} ${unit}, at or below your ${threshold} ${unit} target. ` +
           `This is a cheap moment to sweep exposed funds to a fresh address.\n\nOpen the sweep tool: ${publicBaseUrl()}`;
-        store.recordAlertEvent({
+        await store.recordAlertEvent({
           workspaceId: sub.workspace_id as string,
           subscriptionId: sub.id as string,
           severity: 'medium',
@@ -406,10 +406,10 @@ export async function runWatchtowerPass(
           body: details,
           unsubscribeUrl: unsubscribeUrlFor(store, sub.id as string),
         });
-        store.markSubscriptionEvaluated(sub.id as string, true, true);
+        await store.markSubscriptionEvaluated(sub.id as string, true, true);
         result.triggeredAlerts += 1;
       } else {
-        store.markSubscriptionEvaluated(sub.id as string, conditionMet, false);
+        await store.markSubscriptionEvaluated(sub.id as string, conditionMet, false);
       }
     } catch {
       result.errors += 1;
@@ -426,8 +426,8 @@ export async function runWatchtowerPass(
   const walletSubs = new Map<string, { wallet: Record<string, unknown>; subs: Array<Record<string, unknown>> }>();
   for (const sub of exposureSubs) {
     const wallets = sub.wallet_id
-      ? [store.getWalletById(sub.wallet_id as string)].filter(Boolean)
-      : store.listWallets(sub.workspace_id as string).filter((w) => w.chain === sub.chain);
+      ? [await store.getWalletById(sub.wallet_id as string)].filter(Boolean)
+      : (await store.listWallets(sub.workspace_id as string)).filter((w) => w.chain === sub.chain);
     for (const w of wallets as Array<Record<string, unknown>>) {
       const entry = walletSubs.get(w.id as string) ?? { wallet: w, subs: [] };
       entry.subs.push(sub);
@@ -447,13 +447,13 @@ export async function runWatchtowerPass(
     result.checkedWallets += 1;
 
     const walletId = wallet.id as string;
-    const prevStates = store.getWatchState(walletId);
+    const prevStates = await store.getWatchState(walletId);
     const walletHasBaseline = prevStates.size > 0;
     const events: WatchEvent[] = [];
 
     for (const audit of report.addresses) {
       events.push(...diffAddressState(prevStates.get(audit.address), audit, walletHasBaseline));
-      store.upsertWatchState({
+      await store.upsertWatchState({
         walletId,
         address: audit.address,
         balanceRaw: audit.balanceSmallestUnit,
@@ -462,8 +462,8 @@ export async function runWatchtowerPass(
         pubkeyExposed: audit.pubkeyExposed,
       });
     }
-    store.markWalletPolled(walletId);
-    store.saveAuditRun({
+    await store.markWalletPolled(walletId);
+    await store.saveAuditRun({
       report,
       workspaceId: wallet.workspace_id as string,
       walletId,
@@ -491,7 +491,7 @@ export async function runWatchtowerPass(
         `${report.exposedBalanceFormatted} at risk (Grade ${report.hygieneGrade}).\n\n` +
         `Review and sweep: ${buildCheckUrl(wallet)}`;
 
-      store.recordAlertEvent({
+      await store.recordAlertEvent({
         workspaceId: sub.workspace_id as string,
         subscriptionId: sub.id as string,
         severity: 'critical',
@@ -505,7 +505,7 @@ export async function runWatchtowerPass(
         body: details,
         unsubscribeUrl: unsubscribeUrlFor(store, sub.id as string),
       });
-      store.markSubscriptionEvaluated(sub.id as string, true, true);
+      await store.markSubscriptionEvaluated(sub.id as string, true, true);
       result.triggeredAlerts += 1;
     }
   }
@@ -527,12 +527,12 @@ export async function baselineWallet(
   walletId: string,
   scanWallet: WatchtowerDeps['scanWallet'] = defaultScanWallet
 ): Promise<ScanReport | null> {
-  const wallet = store.getWalletById(walletId);
+  const wallet = await store.getWalletById(walletId);
   if (!wallet) return null;
   const report = await scanWallet(wallet);
   if (!report) return null;
   for (const audit of report.addresses) {
-    store.upsertWatchState({
+    await store.upsertWatchState({
       walletId,
       address: audit.address,
       balanceRaw: audit.balanceSmallestUnit,
@@ -541,7 +541,7 @@ export async function baselineWallet(
       pubkeyExposed: audit.pubkeyExposed,
     });
   }
-  store.markWalletPolled(walletId);
+  await store.markWalletPolled(walletId);
   return report;
 }
 
