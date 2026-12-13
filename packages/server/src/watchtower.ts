@@ -1,3 +1,4 @@
+import nodemailer, { type Transporter } from 'nodemailer';
 import {
   AddressAudit,
   BtcFeeRates,
@@ -41,6 +42,33 @@ export interface NotificationPayload {
 
 export type DeliveryResult = 'sent' | 'logged' | 'failed';
 
+export function activeEmailProvider(): 'smtp' | 'resend' | 'console' {
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
+  if (process.env.RESEND_API_KEY) return 'resend';
+  return 'console';
+}
+
+let cachedSmtpTransport: Transporter | null = null;
+
+function getSmtpTransport(): Transporter {
+  if (!cachedSmtpTransport) {
+    const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+    const port = Number(process.env.SMTP_PORT || 465);
+    const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
+    cachedSmtpTransport = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      auth: {
+        user: process.env.SMTP_USER,
+        // Strip spaces from 16-character Gmail App Passwords automatically
+        pass: (process.env.SMTP_PASS || '').replace(/\s+/g, ''),
+      },
+    });
+  }
+  return cachedSmtpTransport;
+}
+
 export async function dispatchNotification(payload: NotificationPayload): Promise<DeliveryResult> {
   if (payload.channel === 'webhook' && payload.destination.startsWith('http')) {
     try {
@@ -64,6 +92,27 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
   const body = payload.unsubscribeUrl
     ? `${payload.body}\n\n—\nUnsubscribe instantly: ${payload.unsubscribeUrl}`
     : payload.body;
+
+  if (payload.channel === 'email' && process.env.SMTP_USER && process.env.SMTP_PASS) {
+    try {
+      const headers: Record<string, string> = {};
+      if (payload.unsubscribeUrl) {
+        headers['List-Unsubscribe'] = `<${payload.unsubscribeUrl}>`;
+        headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      }
+      await getSmtpTransport().sendMail({
+        from: process.env.QH_FROM_EMAIL || `Quantum Hygiene <${process.env.SMTP_USER}>`,
+        to: payload.destination,
+        subject: payload.subject,
+        text: body,
+        headers,
+      });
+      return 'sent';
+    } catch (err) {
+      console.error(`[Watchtower] SMTP email delivery failed: ${(err as Error).message}`);
+      return 'failed';
+    }
+  }
 
   if (payload.channel === 'email' && process.env.RESEND_API_KEY) {
     try {

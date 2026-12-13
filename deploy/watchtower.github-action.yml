@@ -1,0 +1,18 @@
+name: Quantum Hygiene Watchtower Cron
+
+on:
+  schedule:
+    # Runs every 30 minutes (keeps Watchtower active even on Render Free Tier)
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+jobs:
+  watchtower:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Watchtower pass across all verified subscriptions
+        run: |
+          API_URL="${{ secrets.QH_API_URL || 'https://quantum-hygiene-api.onrender.com' }}"
+          curl --fail-with-body --max-time 60 -X POST \
+            -H "x-cron-secret: ${{ secrets.WATCHTOWER_CRON_SECRET }}" \
+            "${API_URL}/v1/cron/watchtower"

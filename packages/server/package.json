@@ -12,10 +12,12 @@
   "dependencies": {
     "@hono/node-server": "^1.13.7",
     "@quantum-hygiene/core": "*",
-    "hono": "^4.6.14"
+    "hono": "^4.6.14",
+    "nodemailer": "^10.6.6"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
+    "@types/nodemailer": "^8.0.2",
     "typescript": "^5.7.2"
   }
 }

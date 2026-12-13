@@ -138,15 +138,20 @@ Run the `Dockerfile` on a single VPS/Fly.io machine behind Caddy/Nginx (serving 
 | `QH_PUBLIC_URL` | `http://localhost:5173` | Public frontend URL used in email confirmation, alert, and unsubscribe links |
 | `RESEND_API_KEY` | *(unset)* | Resend API key for real outbound emails (logs to console in dev when unset) |
 | `QH_FROM_EMAIL` | `Quantum Hygiene <alerts@quantumhygiene.io>` | Verified sender address in Resend |
-| `WATCHTOWER_INTERVAL_MINS` | `30` | Minutes between Watchtower passes (`0` disables background polling) |
+| `WATCHTOWER_INTERVAL_MINS` | `30` | Minutes between in-process Watchtower passes (`0` disables in-process polling) |
+| `WATCHTOWER_CRON_SECRET` | *(unset)* | Shared secret required in `x-cron-secret` header for `POST /v1/cron/watchtower` |
 | `QH_FEE_ALERT_COOLDOWN_HOURS` | `24` | Minimum hours between repeated low-fee window alerts |
 
 ---
 
 ## REST API Reference
 
+See the full developer manual in **[docs/API.md](docs/API.md)** (and the interactive **API** tab in the web app) for complete request/response JSON schemas, authentication headers, rate limits, `cURL` / TypeScript / Python examples, offline `ML-DSA-65` certificate verification, and `X25519 + ML-KEM-768` envelope encryption.
+
 | Endpoint | Description |
 | :--- | :--- |
+| `GET /v1/health` | Live liveness, email provider mode (`resend`/`console`), and Watchtower status |
+| `POST /v1/cron/watchtower` | All-workspace Watchtower cron trigger (used by `.github/workflows/watchtower.yml`) |
 | `POST /v1/exposure/check` | Auto-detect BTC address, `xpub`, descriptor, EVM `0x`, or ENS; returns live report + `ML-DSA-65` attestation |
 | `GET /v1/exposure/btc/:address` | Instant single BTC address lookup |
 | `GET /v1/exposure/evm/:addressOrEns` | Instant EVM / ENS + EIP-7702 + cross-chain + ERC-20 exposure lookup |

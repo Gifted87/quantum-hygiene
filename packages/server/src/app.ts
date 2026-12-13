@@ -22,6 +22,7 @@ import {
 } from '@quantum-hygiene/core';
 import { QuantumHygieneDb } from './db.js';
 import {
+  activeEmailProvider,
   baselineWallet,
   dispatchNotification,
   publicBaseUrl,
@@ -423,7 +424,7 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
         return c.json({ error: 'We could not send the confirmation email. Please try again shortly.' }, 502);
       }
 
-      const exposeDevLink = !process.env.RESEND_API_KEY && process.env.NODE_ENV !== 'production';
+      const exposeDevLink = activeEmailProvider() === 'console' && process.env.NODE_ENV !== 'production';
       return c.json({
         ok: true,
         pendingConfirmation: true,
@@ -759,6 +760,44 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
     const ctx = resolveWorkspaceContext(c);
     const result = await runWatchtowerPass(store, ctx.workspaceId);
     return c.json(result);
+  });
+
+  // Public Health & Watchtower Status
+  app.get('/v1/health', (c) => {
+    const rawInterval = process.env.WATCHTOWER_INTERVAL_MINS;
+    const watchtowerIntervalMins =
+      rawInterval === undefined || rawInterval === '' ? 30 : Number(rawInterval);
+    const metrics = store.getGlobalMetrics();
+    return c.json({
+      status: 'ok',
+      emailProvider: activeEmailProvider(),
+      watchtowerIntervalMins,
+      publicUrl: publicBaseUrl(),
+      activeVerifiedSubscriptions: metrics.activeAlertSubscriptions,
+      pqc: {
+        signature: 'ML-DSA-65 (NIST FIPS 204)',
+        kem: 'X25519+ML-KEM-768 (NIST FIPS 203)',
+        hashChain: 'SHA3-256',
+      },
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  // External Cron Trigger (evaluates ALL verified workspaces; ideal for GitHub Actions / Render Cron)
+  app.post('/v1/cron/watchtower', async (c) => {
+    const expected = process.env.WATCHTOWER_CRON_SECRET;
+    if (expected) {
+      const auth = c.req.header('authorization') || '';
+      const provided =
+        c.req.header('x-cron-secret') || (auth.startsWith('Bearer ') ? auth.slice(7).trim() : '');
+      const a = Buffer.from(expected);
+      const b = Buffer.from(provided);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        return c.json({ error: 'Unauthorized cron trigger.' }, 401);
+      }
+    }
+    const result = await runWatchtowerPass(store);
+    return c.json({ ok: true, ...result, timestamp: new Date().toISOString() });
   });
 
   return app;

@@ -1,7 +1,7 @@
 import { serve } from '@hono/node-server';
 import { QuantumHygieneDb } from './db.js';
 import { createApp } from './app.js';
-import { publicBaseUrl, startWatchtowerScheduler } from './watchtower.js';
+import { activeEmailProvider, publicBaseUrl, startWatchtowerScheduler } from './watchtower.js';
 
 const port = Number(process.env.PORT || 8787);
 const store = new QuantumHygieneDb();
@@ -19,9 +19,14 @@ const rawInterval = process.env.WATCHTOWER_INTERVAL_MINS;
 const watchIntervalMins = rawInterval === undefined || rawInterval === '' ? 30 : Number(rawInterval);
 if (watchIntervalMins > 0) {
   startWatchtowerScheduler(store, watchIntervalMins);
+  const provider = activeEmailProvider();
   console.log(
     `Watchtower enabled: every ${watchIntervalMins} min. Email: ${
-      process.env.RESEND_API_KEY ? 'Resend' : 'console log (set RESEND_API_KEY to send real email)'
+      provider === 'smtp'
+        ? `SMTP (${process.env.SMTP_HOST || 'smtp.gmail.com'})`
+        : provider === 'resend'
+        ? 'Resend'
+        : 'console log (set SMTP_USER+SMTP_PASS or RESEND_API_KEY)'
     }. Links point to ${publicBaseUrl()}.`
   );
 } else {

@@ -12,6 +12,7 @@ import {
 } from '@quantum-hygiene/core';
 import { API_BASE, client, getAuthToken, setAuthToken } from './client';
 import { OneClickSweep } from './OneClickSweep';
+import { ApiDocsSection } from './ApiDocsSection';
 
 type Page = 'home' | 'notify' | 'treasury' | 'sweep' | 'api' | 'about';
 
@@ -260,8 +261,9 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPage('home')}
-            className="flex items-center gap-2 text-left hover:opacity-90"
+            className="flex items-center gap-2.5 text-left hover:opacity-90"
           >
+            <img src="/favicon.svg" alt="Quantum Hygiene icon" className="h-6 w-6 rounded" />
             <span className="tabular-mono text-base font-bold text-[#38BDF8]">';--</span>
             <span className="text-base font-extrabold tracking-tight text-white">
               quantum hygiene
@@ -943,7 +945,7 @@ export default function App() {
                 </div>
                 <div className="tabular-mono text-sm text-white break-all">{newRawKey}</div>
                 <pre className="overflow-x-auto rounded bg-slate-950 p-3 text-xs tabular-mono text-slate-300">
-                  {`curl -H "x-api-key: ${newRawKey}" http://localhost:8787/v1/exposure/btc/bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`}
+                  {`curl -H "x-api-key: ${newRawKey}" ${(API_BASE || (typeof window !== 'undefined' ? window.location.origin : 'https://quantum-hygiene.vercel.app'))}/v1/exposure/btc/bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`}
                 </pre>
               </div>
             )}
@@ -980,6 +982,9 @@ export default function App() {
               </div>
             )}
           </section>
+
+          {/* Interactive Full Developer API Reference */}
+          <ApiDocsSection sampleKey={newRawKey} />
 
           {/* Offline ML-DSA-65 Verifier */}
           <section className="rounded-lg border border-slate-800 bg-[#142235] p-6 space-y-3">
