@@ -3,20 +3,20 @@ services:
     name: quantum-hygiene-api
     runtime: docker
     dockerfilePath: ./Dockerfile
-    plan: starter
+    plan: free
     healthCheckPath: /api/stats/global
-    # Persistent disk for SQLite WAL database (requires starter plan or higher on Render)
-    disk:
-      name: qh-sqlite-data
-      mountPath: /data
-      sizeGB: 1
+    # Note: Free tier uses ephemeral disk (/tmp). Upgrade to `plan: starter` and uncomment below for persistent SQLite WAL:
+    # disk:
+    #   name: qh-sqlite-data
+    #   mountPath: /data
+    #   sizeGB: 1
     envVars:
       - key: PORT
         value: "8787"
       - key: NODE_ENV
         value: production
       - key: QH_DB_PATH
-        value: /data/quantum-hygiene.db
+        value: /tmp/quantum-hygiene.db
       - key: WATCHTOWER_INTERVAL_MINS
         value: "30"
       - key: QH_PUBLIC_URL
