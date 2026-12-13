@@ -22,11 +22,13 @@ if (watchIntervalMins > 0) {
   const provider = activeEmailProvider();
   console.log(
     `Watchtower enabled: every ${watchIntervalMins} min. Email: ${
-      provider === 'smtp'
+      provider === 'resend'
+        ? 'Resend (HTTPS)'
+        : provider === 'brevo'
+        ? 'Brevo (HTTPS)'
+        : provider === 'smtp'
         ? `SMTP (${process.env.SMTP_HOST || 'smtp.gmail.com'})`
-        : provider === 'resend'
-        ? 'Resend'
-        : 'console log (set SMTP_USER+SMTP_PASS or RESEND_API_KEY)'
+        : 'console log (set RESEND_API_KEY, BREVO_API_KEY, or SMTP_USER+SMTP_PASS)'
     }. Links point to ${publicBaseUrl()}.`
   );
 } else {

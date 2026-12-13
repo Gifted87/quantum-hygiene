@@ -42,9 +42,10 @@ export interface NotificationPayload {
 
 export type DeliveryResult = 'sent' | 'logged' | 'failed';
 
-export function activeEmailProvider(): 'smtp' | 'resend' | 'console' {
-  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
+export function activeEmailProvider(): 'resend' | 'brevo' | 'smtp' | 'console' {
   if (process.env.RESEND_API_KEY) return 'resend';
+  if (process.env.BREVO_API_KEY) return 'brevo';
+  if (process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
   return 'console';
 }
 
@@ -59,6 +60,9 @@ function getSmtpTransport(): Transporter {
       host,
       port,
       secure,
+      connectionTimeout: 8_000,
+      greetingTimeout: 8_000,
+      socketTimeout: 10_000,
       auth: {
         user: process.env.SMTP_USER,
         // Strip spaces from 16-character Gmail App Passwords automatically
@@ -93,6 +97,85 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
     ? `${payload.body}\n\n—\nUnsubscribe instantly: ${payload.unsubscribeUrl}`
     : payload.body;
 
+  // 1. Resend HTTPS API (Port 443 — works on Render Free Tier)
+  if (payload.channel === 'email' && process.env.RESEND_API_KEY) {
+    try {
+      const headers: Record<string, string> = {};
+      if (payload.unsubscribeUrl) {
+        headers['List-Unsubscribe'] = `<${payload.unsubscribeUrl}>`;
+        headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      }
+      const res = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: process.env.QH_FROM_EMAIL || 'Quantum Hygiene <onboarding@resend.dev>',
+          to: [payload.destination],
+          subject: payload.subject,
+          text: body,
+          headers,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(
+          `[Watchtower] Resend rejected email to ${payload.destination}: HTTP ${res.status} ${errText}`
+        );
+        return 'failed';
+      }
+      return 'sent';
+    } catch (err) {
+      console.error(`[Watchtower] Resend email delivery failed: ${(err as Error).message}`);
+      return 'failed';
+    }
+  }
+
+  // 2. Brevo HTTPS API (Port 443 — works on Render Free Tier with a verified Gmail address)
+  if (payload.channel === 'email' && process.env.BREVO_API_KEY) {
+    try {
+      const senderEmail =
+        process.env.BREVO_SENDER_EMAIL ||
+        process.env.SMTP_USER ||
+        'alerts@quantumhygiene.io';
+      const headers: Record<string, string> = {};
+      if (payload.unsubscribeUrl) {
+        headers['List-Unsubscribe'] = `<${payload.unsubscribeUrl}>`;
+        headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
+      }
+      const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': process.env.BREVO_API_KEY,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          sender: { name: 'Quantum Hygiene', email: senderEmail },
+          to: [{ email: payload.destination }],
+          subject: payload.subject,
+          textContent: body,
+          headers,
+        }),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error(
+          `[Watchtower] Brevo rejected email to ${payload.destination}: HTTP ${res.status} ${errText}`
+        );
+        return 'failed';
+      }
+      return 'sent';
+    } catch (err) {
+      console.error(`[Watchtower] Brevo email delivery failed: ${(err as Error).message}`);
+      return 'failed';
+    }
+  }
+
+  // 3. Direct SMTP (works on VPS / Paid Render; blocked on Render Free Tier)
   if (payload.channel === 'email' && process.env.SMTP_USER && process.env.SMTP_PASS) {
     try {
       const headers: Record<string, string> = {};
@@ -110,39 +193,6 @@ export async function dispatchNotification(payload: NotificationPayload): Promis
       return 'sent';
     } catch (err) {
       console.error(`[Watchtower] SMTP email delivery failed: ${(err as Error).message}`);
-      return 'failed';
-    }
-  }
-
-  if (payload.channel === 'email' && process.env.RESEND_API_KEY) {
-    try {
-      const headers: Record<string, string> = {};
-      if (payload.unsubscribeUrl) {
-        headers['List-Unsubscribe'] = `<${payload.unsubscribeUrl}>`;
-        headers['List-Unsubscribe-Post'] = 'List-Unsubscribe=One-Click';
-      }
-      const res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${process.env.RESEND_API_KEY}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: process.env.QH_FROM_EMAIL || 'Quantum Hygiene <alerts@quantumhygiene.io>',
-          to: [payload.destination],
-          subject: payload.subject,
-          text: body,
-          headers,
-        }),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!res.ok) {
-        console.error(`[Watchtower] Resend rejected email to ${payload.destination}: HTTP ${res.status}`);
-        return 'failed';
-      }
-      return 'sent';
-    } catch (err) {
-      console.error(`[Watchtower] Email delivery failed: ${(err as Error).message}`);
       return 'failed';
     }
   }

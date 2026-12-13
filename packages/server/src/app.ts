@@ -421,7 +421,13 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
           `This link expires in 72 hours. If you didn't request this, ignore this email and nothing will happen.`,
       });
       if (delivery === 'failed') {
-        return c.json({ error: 'We could not send the confirmation email. Please try again shortly.' }, 502);
+        return c.json(
+          {
+            error:
+              'Email delivery failed on the server (Render Free Tier blocks SMTP ports 465/587 — set RESEND_API_KEY or BREVO_API_KEY for HTTPS email delivery).',
+          },
+          502
+        );
       }
 
       const exposeDevLink = activeEmailProvider() === 'console' && process.env.NODE_ENV !== 'production';
@@ -503,18 +509,31 @@ export function createApp(store: QuantumHygieneDb, options: CreateAppOptions = {
       .prepare('INSERT INTO magic_links (token_sha3, email, expires_at) VALUES (?, ?, ?)')
       .run(tokenSha3, body.email.trim().toLowerCase(), expiresAt);
 
-    await dispatchNotification({
+    const delivery = await dispatchNotification({
       channel: 'email',
       destination: body.email.trim().toLowerCase(),
       subject: 'Your Quantum Hygiene Sign-In Token',
       body: `Use this one-time token to sign in: ${rawToken}`,
     });
 
+    if (delivery === 'failed') {
+      return c.json(
+        {
+          error:
+            'Email delivery failed on the server (Render Free Tier blocks SMTP ports 465/587 — set RESEND_API_KEY or BREVO_API_KEY for HTTPS email delivery).',
+        },
+        502
+      );
+    }
+
     return c.json({
       ok: true,
-      message: 'Magic link dispatched.',
+      message: 'One-time sign-in token sent to your email.',
       // Expose token in non-production for seamless local dev testing
-      devToken: process.env.NODE_ENV === 'production' ? undefined : rawToken,
+      devToken:
+        activeEmailProvider() === 'console' && process.env.NODE_ENV !== 'production'
+          ? rawToken
+          : undefined,
     });
   });
 

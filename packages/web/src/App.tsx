@@ -83,6 +83,9 @@ export default function App() {
   const [loginEmail, setLoginEmail] = useState('');
   const [loginToken, setLoginToken] = useState('');
   const [loggedIn, setLoggedIn] = useState<boolean>(Boolean(getAuthToken()));
+  const [authBusy, setAuthBusy] = useState<'send' | 'verify' | null>(null);
+  const [authFeedback, setAuthFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [inlineNotifyFeedback, setInlineNotifyFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   async function refreshBackend() {
     try {
@@ -185,25 +188,38 @@ export default function App() {
     setSearchError(null);
     setFlashMessage(null);
     setDevConfirmUrl(null);
+    setInlineNotifyFeedback(null);
     setSubscribing(true);
     try {
+      const targetAddress =
+        page === 'notify'
+          ? notifyAddr.trim() || undefined
+          : report?.addresses?.[0]?.address || query.trim() || undefined;
+      const targetChain =
+        page === 'notify'
+          ? notifyChain
+          : (report?.chain as 'btc' | 'evm' | undefined) || notifyChain;
       const res = await client.subscribeEmail({
         email: notifyEmail,
-        chain: notifyChain,
-        address:
-          page === 'notify' ? notifyAddr.trim() || undefined : notifyAddr.trim() || query.trim() || undefined,
-        ruleType: notifyRule,
-        thresholdValue: notifyRule === 'low_fee_window' ? Number(notifyThreshold) : undefined,
+        chain: targetChain,
+        address: targetAddress,
+        ruleType: page === 'notify' ? notifyRule : 'address_reuse',
+        thresholdValue:
+          page === 'notify' && notifyRule === 'low_fee_window'
+            ? Number(notifyThreshold)
+            : undefined,
       });
-      setFlashMessage(
-        `Almost done: we sent a confirmation link to ${notifyEmail}. Alerts start once you click it (link valid for 72 hours).`
-      );
+      const okMsg = `Almost done: we sent a confirmation link to ${notifyEmail}. Alerts start once you click it (valid 72 hours).`;
+      setFlashMessage(okMsg);
+      setInlineNotifyFeedback({ kind: 'ok', text: okMsg });
       setDevConfirmUrl(res.devConfirmUrl ?? null);
       setNotifyEmail('');
       setNotifyAddr('');
       refreshBackend();
     } catch (err) {
-      setSearchError((err as Error).message);
+      const msg = (err as Error).message;
+      setSearchError(msg);
+      setInlineNotifyFeedback({ kind: 'err', text: msg });
     } finally {
       setSubscribing(false);
     }
@@ -469,11 +485,23 @@ export default function App() {
                       />
                       <button
                         type="submit"
-                        className="h-11 bg-[#0F172A] hover:bg-slate-900 px-5 text-sm font-bold text-white"
+                        disabled={subscribing}
+                        className="h-11 bg-[#0F172A] hover:bg-slate-900 disabled:opacity-60 px-5 text-sm font-bold text-white whitespace-nowrap"
                       >
-                        Notify me
+                        {subscribing ? 'Sending...' : 'Notify me'}
                       </button>
                     </form>
+                    {inlineNotifyFeedback && (
+                      <div
+                        className={`mx-auto mt-3 max-w-lg rounded px-4 py-2.5 text-xs font-medium ${
+                          inlineNotifyFeedback.kind === 'ok'
+                            ? 'bg-emerald-950/70 border border-emerald-300/40 text-emerald-100'
+                            : 'bg-red-950/80 border border-red-400/50 text-red-100'
+                        }`}
+                      >
+                        {inlineNotifyFeedback.text}
+                      </div>
+                    )}
                   </div>
                 </section>
               )}
@@ -1143,14 +1171,31 @@ export default function App() {
                   />
                   <button
                     type="button"
+                    disabled={authBusy !== null}
                     onClick={async () => {
-                      const r = await client.sendMagicLink(loginEmail);
-                      if (r.devToken) setLoginToken(r.devToken);
-                      setFlashMessage('One-time login token issued.');
+                      if (!loginEmail.trim() || !loginEmail.includes('@')) {
+                        setAuthFeedback({ kind: 'err', text: 'Enter a valid email address first.' });
+                        return;
+                      }
+                      setAuthBusy('send');
+                      setAuthFeedback(null);
+                      try {
+                        const r = await client.sendMagicLink(loginEmail.trim());
+                        if (r.devToken) setLoginToken(r.devToken);
+                        const msg = `One-time sign-in token sent to ${loginEmail.trim()}. Check your inbox and paste it on the right.`;
+                        setFlashMessage(msg);
+                        setAuthFeedback({ kind: 'ok', text: msg });
+                      } catch (err) {
+                        const msg = (err as Error).message;
+                        setSearchError(msg);
+                        setAuthFeedback({ kind: 'err', text: msg });
+                      } finally {
+                        setAuthBusy(null);
+                      }
                     }}
-                    className="h-10 rounded bg-slate-700 px-3.5 text-xs font-bold text-white"
+                    className="h-10 rounded bg-slate-700 hover:bg-slate-600 disabled:opacity-60 px-3.5 text-xs font-bold text-white whitespace-nowrap"
                   >
-                    Send Token
+                    {authBusy === 'send' ? 'Sending...' : 'Send Token'}
                   </button>
                 </div>
                 <div className="flex gap-2">
@@ -1163,18 +1208,46 @@ export default function App() {
                   />
                   <button
                     type="button"
+                    disabled={authBusy !== null}
                     onClick={async () => {
-                      const r = await client.verifyMagicLink(loginToken);
-                      setAuthToken(r.token);
-                      setLoggedIn(true);
-                      setLoginToken('');
-                      setFlashMessage(`Signed in as ${r.user.email} (${r.tokenAlgorithm}).`);
+                      if (!loginToken.trim()) {
+                        setAuthFeedback({ kind: 'err', text: 'Paste the one-time token from your email first.' });
+                        return;
+                      }
+                      setAuthBusy('verify');
+                      setAuthFeedback(null);
+                      try {
+                        const r = await client.verifyMagicLink(loginToken.trim());
+                        setAuthToken(r.token);
+                        setLoggedIn(true);
+                        setLoginToken('');
+                        const msg = `Signed in as ${r.user.email} (${r.tokenAlgorithm}).`;
+                        setFlashMessage(msg);
+                        setAuthFeedback({ kind: 'ok', text: msg });
+                      } catch (err) {
+                        const msg = (err as Error).message;
+                        setSearchError(msg);
+                        setAuthFeedback({ kind: 'err', text: msg });
+                      } finally {
+                        setAuthBusy(null);
+                      }
                     }}
-                    className="h-10 rounded bg-[#2B8CBE] px-4 text-xs font-bold text-white"
+                    className="h-10 rounded bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 px-4 text-xs font-bold text-white whitespace-nowrap"
                   >
-                    Verify
+                    {authBusy === 'verify' ? 'Verifying...' : 'Verify'}
                   </button>
                 </div>
+                {authFeedback && (
+                  <div
+                    className={`sm:col-span-2 rounded px-3.5 py-2 text-xs ${
+                      authFeedback.kind === 'ok'
+                        ? 'bg-emerald-950/60 border border-emerald-500/40 text-emerald-200'
+                        : 'bg-red-950/70 border border-red-500/40 text-red-200'
+                    }`}
+                  >
+                    {authFeedback.text}
+                  </div>
+                )}
               </div>
             )}
           </div>
