@@ -1,0 +1,6 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm ci",
+  "buildCommand": "npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/web",
+  "outputDirectory": "packages/web/dist"
+}
