@@ -261,9 +261,8 @@ export default function App() {
           <button
             type="button"
             onClick={() => setPage('home')}
-            className="flex items-center gap-2.5 text-left hover:opacity-90"
+            className="flex items-center gap-2 text-left hover:opacity-90"
           >
-            <img src="/favicon.svg" alt="Quantum Hygiene icon" className="h-6 w-6 rounded" />
             <span className="tabular-mono text-base font-bold text-[#38BDF8]">';--</span>
             <span className="text-base font-extrabold tracking-tight text-white">
               quantum hygiene
