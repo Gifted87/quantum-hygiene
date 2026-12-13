@@ -5,7 +5,8 @@
 
 ### Live Deployment
 - **Web App (Vercel):** https://quantum-hygiene.vercel.app
-- **Hosted API & Watchtower (Render):** https://quantum-hygiene-api.onrender.com
+- **Hosted API & 24/7 Watchtower (VPS, port `8787`):** `http://109.176.197.43:8787` (proxied via Vercel `/api/*` and `/v1/*`)
+- **Database:** Supabase PostgreSQL 17 (with automatic SQLite fallback for local dev & tests)
 - **Source Code:** https://github.com/Gifted87/quantum-hygiene
 
 ---
@@ -61,8 +62,8 @@ Because **no private keys, seed phrases, or `xprv`s ever touch the app or databa
 | Package | Responsibility | Key Tech |
 | :--- | :--- | :--- |
 | **`packages/core`** | BTC `xpub`/descriptor derivation, Esplora failover scanner, BIP174 PSBT builder (Consolidated + 1-to-1 Privacy + RBF), EVM cross-chain/EIP-7702/ERC-20/Safe scanner, and NIST PQC primitives (`ML-DSA-65`, `X25519+ML-KEM-768`, `SHA3-256`). | TypeScript, `bitcoinjs-lib`, `bip32`, `ethers` v6, `@noble/post-quantum`, `@noble/hashes`, `@noble/curves` |
-| **`packages/server`** | Hosted REST API, multi-workspace Watchtower scheduler, double opt-in & 1-click unsubscribe, passwordless magic-link & wallet auth (`ML-DSA-65` tokens), Developer API key gateway, and **SQLite (WAL mode)** persistence. | Node.js 26 (`node:sqlite`), Hono, `@hono/node-server` |
-| **`packages/web`** | Have I Been Pwned–modeled web application (`Home`, `Notify Me`, `xpub & Treasury`, `Sweep Tool`, `API`, `Who, What & Why`) with 3-step wallet-guided sweeps and offline `ML-DSA-65` certificate verification. | React 18, Vite 5, Tailwind CSS, `Inter` + `JetBrains Mono`, `qrcode` |
+| **`packages/server`** | Hosted REST API, 24/7 multi-workspace Watchtower scheduler, double opt-in & 1-click unsubscribe, passwordless magic-link & wallet auth (`ML-DSA-65` tokens), Developer API key gateway, and dual **Supabase PostgreSQL (`pg`) / SQLite (`node:sqlite`)** persistence. | Node.js 24/26, Hono, `pg`, `node:sqlite`, `nodemailer` |
+| **`packages/web`** | Mobile-responsive Have I Been Pwned–modeled web application (`Poppins` + `IBM Plex Mono`) with 3-step wallet-guided sweeps, interactive Developer API docs, and offline `ML-DSA-65` certificate verification. | React 18, Vite 5, Tailwind CSS, `Poppins` + `IBM Plex Mono`, `qrcode` |
 | **`packages/cli`** | Terminal exposure auditor, hosted API client, offline `ML-DSA-65` certificate verifier (`verify`), and BIP174 PSBT / EVM batch generator (`--privacy-mode one-to-one`). | `commander`, `chalk` |
 
 ---
@@ -103,23 +104,20 @@ npm run cli -- sweep --chain btc --xpub zpub6r... --privacy-mode one-to-one --to
 
 ---
 
-## Deployment Guide (Vercel vs. Backend Server)
+## Deployment Guide (VPS Backend + Supabase Postgres + Vercel Frontend)
 
-> **Important:** You **cannot** host `packages/server` on Vercel Serverless Functions because it relies on a **persistent SQLite database (`node:sqlite` WAL file)** and a **long-running 30-minute Watchtower background scheduler**. Serverless platforms wipe `/tmp` and freeze processes between requests.
-
-### Option A (Live Setup): Render Backend + Vercel Frontend
-1. **Deploy `packages/server` on Render** (using `./Dockerfile` or `deploy/render.yaml`):
+### Option A (Live Setup): Dedicated VPS + Supabase PostgreSQL + Vercel
+1. **Database (Supabase PostgreSQL 17):**
+   - Copy the **Transaction Pooler** URI (port `6543`, IPv4-compatible) from your Supabase project and set it as `DATABASE_URL` (URL-encode any special characters in the password such as `?` → `%3F`). All 13 tables & indexes are created automatically on first boot.
+2. **Backend (`packages/server`) on Ubuntu VPS (port `8787`, `systemd`):**
+   - Runs 24/7 as `/etc/systemd/system/quantum-hygiene.service` in `/opt/quantum-hygiene` with `/opt/quantum-hygiene/.env` (`chmod 600`), keeping the 30-minute Watchtower scheduler and Gmail SMTP (`smtp.gmail.com:465`) active without sleeping:
    ```bash
-   render services create --name quantum-hygiene-api --type web_service \
-     --repo https://github.com/Gifted87/quantum-hygiene --branch main \
-     --runtime docker --plan free --health-check-path /api/stats/global \
-     --env-var PORT=8787 --env-var NODE_ENV=production \
-     --env-var QH_DB_PATH=/tmp/quantum-hygiene.db \
-     --env-var WATCHTOWER_INTERVAL_MINS=30 --confirm
+   cd /opt/quantum-hygiene && git pull origin main
+   npm ci && npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/server
+   systemctl restart quantum-hygiene
    ```
-   Set `QH_PUBLIC_URL=https://quantum-hygiene.vercel.app`, `RESEND_API_KEY`, and `QH_FROM_EMAIL` in Render's Environment settings. *(Upgrade to Render Starter + attach a 1 GB persistent disk at `/data` with `QH_DB_PATH=/data/quantum-hygiene.db` for permanent SQLite storage.)*
-2. **Deploy `packages/web` on Vercel:**
-   `vercel.json` is preconfigured to build `@quantum-hygiene/core` + `@quantum-hygiene/web` and proxy `/api/*` and `/v1/*` directly to `https://quantum-hygiene-api.onrender.com` (`.vercelignore` excludes backend/Docker files):
+3. **Frontend (`packages/web`) on Vercel:**
+   - `vercel.json` builds `@quantum-hygiene/core` + `@quantum-hygiene/web` and proxies `/api/*` and `/v1/*` directly to the VPS on port `8787`:
    ```bash
    vercel --prod --yes
    ```
@@ -134,10 +132,13 @@ Run the `Dockerfile` on a single VPS/Fly.io machine behind Caddy/Nginx (serving 
 | Variable | Default | Description |
 | :--- | :--- | :--- |
 | `PORT` | `8787` | HTTP port for the Hono API server |
-| `QH_DB_PATH` | `./quantum-hygiene.db` | Path to persistent SQLite database file |
+| `DATABASE_URL` | *(unset)* | Supabase / PostgreSQL connection string (uses local SQLite when unset) |
+| `QH_DB_PATH` | `./quantum-hygiene.db` | Local SQLite database path (when `DATABASE_URL` is unset) |
 | `QH_PUBLIC_URL` | `http://localhost:5173` | Public frontend URL used in email confirmation, alert, and unsubscribe links |
-| `RESEND_API_KEY` | *(unset)* | Resend API key for real outbound emails (logs to console in dev when unset) |
-| `QH_FROM_EMAIL` | `Quantum Hygiene <alerts@quantumhygiene.io>` | Verified sender address in Resend |
+| `SMTP_USER` / `SMTP_PASS` | *(unset)* | Gmail / SMTP credentials for outbound email (`smtp.gmail.com:465` TLS by default) |
+| `RESEND_API_KEY` | *(unset)* | Optional Resend HTTPS API key (prioritized over SMTP when set) |
+| `BREVO_API_KEY` | *(unset)* | Optional Brevo HTTPS API key (prioritized over SMTP when set) |
+| `QH_FROM_EMAIL` | `Quantum Hygiene <alerts@quantumhygiene.io>` | Sender address for Watchtower & sign-in emails |
 | `WATCHTOWER_INTERVAL_MINS` | `30` | Minutes between in-process Watchtower passes (`0` disables in-process polling) |
 | `WATCHTOWER_CRON_SECRET` | *(unset)* | Shared secret required in `x-cron-secret` header for `POST /v1/cron/watchtower` |
 | `QH_FEE_ALERT_COOLDOWN_HOURS` | `24` | Minimum hours between repeated low-fee window alerts |

@@ -9,7 +9,7 @@ The Quantum Hygiene REST API lets wallets, exchanges, custody pipelines, block e
 | Environment | Base URL |
 | :--- | :--- |
 | **Production (Vercel Proxy — Recommended)** | `https://quantum-hygiene.vercel.app` |
-| **Production (Direct Render API)** | `https://quantum-hygiene-api.onrender.com` |
+| **Production (Direct VPS API, port 8787)** | `http://109.176.197.43:8787` |
 | **Local Development** | `http://localhost:8787` |
 
 All endpoints accept and return `application/json` (except `GET /v1/notify/confirm` and `GET /v1/notify/unsubscribe`, which issue `302` browser redirects).
