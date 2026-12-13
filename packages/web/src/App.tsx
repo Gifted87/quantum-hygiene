@@ -88,14 +88,16 @@ export default function App() {
   const [inlineNotifyFeedback, setInlineNotifyFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   async function refreshBackend() {
+    client
+      .getGlobalStats()
+      .then(setStats)
+      .catch(() => {});
     try {
-      const [s, w, a, k] = await Promise.all([
-        client.getGlobalStats(),
+      const [w, a, k] = await Promise.all([
         client.listWallets(),
         client.listAudits(),
         client.listApiKeys(),
       ]);
-      setStats(s);
       setWallets(w.wallets);
       setAudits(a.audits);
       setApiKeys(k.keys);
@@ -334,13 +336,8 @@ export default function App() {
           {/* Iconic Centered HIBP Hero Stage */}
           <section className="hibp-stage px-5 pt-14 pb-16 text-center">
             <div className="mx-auto max-w-3xl">
-              <h1 className="flex items-center justify-center gap-3 text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
-                <img
-                  src="/favicon.svg"
-                  alt=""
-                  className="h-11 w-11 sm:h-14 sm:w-14 rounded-xl shadow-lg"
-                />
-                <span>quantum hygiene</span>
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
+                quantum hygiene
               </h1>
               <p className="mt-4 text-base sm:text-lg text-slate-300 font-normal">
                 Check if your Bitcoin or Ethereum address has an exposed public key on-chain

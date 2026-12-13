@@ -33,7 +33,7 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
   const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
-  const res = await fetch(fullUrl, { ...init, headers });
+  const res = await fetch(fullUrl, { cache: 'no-store', ...init, headers });
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
