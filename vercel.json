@@ -2,5 +2,15 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "installCommand": "npm ci",
   "buildCommand": "npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/web",
-  "outputDirectory": "packages/web/dist"
+  "outputDirectory": "packages/web/dist",
+  "rewrites": [
+    {
+      "source": "/api/:path*",
+      "destination": "https://quantum-hygiene-api.onrender.com/api/:path*"
+    },
+    {
+      "source": "/v1/:path*",
+      "destination": "https://quantum-hygiene-api.onrender.com/v1/:path*"
+    }
+  ]
 }
