@@ -6,11 +6,11 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://quantum-hygiene-api.onrender.com/api/:path*"
+      "destination": "http://109.176.197.43:8787/api/:path*"
     },
     {
       "source": "/v1/:path*",
-      "destination": "https://quantum-hygiene-api.onrender.com/v1/:path*"
+      "destination": "http://109.176.197.43:8787/v1/:path*"
     }
   ]
 }
