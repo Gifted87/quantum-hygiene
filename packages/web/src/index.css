@@ -24,7 +24,10 @@
 }
 
 .hibp-stage {
-  background: linear-gradient(180deg, #1A314D 0%, #13243A 70%, #111A26 100%);
+  background-color: #0D192B;
+  background-image:
+    radial-gradient(65% 55% at 50% 0%, rgba(56, 189, 248, 0.18) 0%, rgba(30, 64, 115, 0.22) 45%, transparent 80%),
+    linear-gradient(180deg, #132844 0%, #0E1D33 65%, #0B1525 100%);
 }
 
 .hibp-verdict-exposed {

@@ -265,11 +265,11 @@ export default function App() {
 
   const navLinks: Array<{ id: Page; label: string }> = [
     { id: 'home', label: 'Home' },
-    { id: 'notify', label: 'Notify Me' },
-    { id: 'treasury', label: 'xpub & Treasury' },
-    { id: 'sweep', label: 'Sweep Tool' },
+    { id: 'notify', label: 'Alerts' },
+    { id: 'treasury', label: 'Watch a wallet' },
+    { id: 'sweep', label: 'Move funds' },
     { id: 'api', label: 'API' },
-    { id: 'about', label: 'Who, What & Why' },
+    { id: 'about', label: 'How exposure works' },
   ];
 
   return (
@@ -382,41 +382,44 @@ export default function App() {
       {/* ==================== PAGE 1: HOME (HIBP SEARCH + VERDICT BAND + INCIDENTS) ==================== */}
       {page === 'home' && (
         <main className="flex-1">
-          {/* Iconic Centered HIBP Hero Stage */}
-          <section className="hibp-stage px-4 sm:px-5 pt-10 pb-12 sm:pt-14 sm:pb-16 text-center">
+          {/* Clear, Simple, Human Hero Section */}
+          <section className="hibp-stage relative px-4 sm:px-6 pt-14 pb-16 sm:pt-20 sm:pb-24 text-center">
             <div className="mx-auto max-w-3xl">
-              <h1 className="text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
-                quantum hygiene
+              <h1 className="text-4xl sm:text-6xl md:text-[62px] font-extrabold tracking-tight leading-[1.1] text-white">
+                Have I been{' '}
+                <span className="text-[#38BDF8]">quantum-exposed?</span>
               </h1>
-              <p className="mt-3 sm:mt-4 text-sm sm:text-lg text-slate-300 font-normal px-1">
-                Check if your Bitcoin or Ethereum address has an exposed public key on-chain
+
+              <p className="mx-auto mt-5 max-w-2xl text-sm sm:text-lg text-slate-300 font-normal leading-relaxed px-1">
+                Enter a Bitcoin or Ethereum address to see whether its public key is already visible
+                on-chain, where a future quantum computer could target it.
               </p>
 
-              {/* Giant Fused Input + "exposed?" Button (stacks cleanly on mobile) */}
+              {/* Giant Fused Input + "Check address" Button */}
               <form
                 onSubmit={handleSearchSubmit}
-                className="mx-auto mt-6 sm:mt-8 flex flex-col sm:flex-row max-w-2xl overflow-hidden rounded-md shadow-2xl ring-1 ring-white/15"
+                className="mx-auto mt-8 sm:mt-9 flex flex-col sm:flex-row max-w-2xl overflow-hidden rounded-lg shadow-[0_20px_50px_-12px_rgba(0,0,0,0.65)] ring-1 ring-sky-300/30"
               >
                 <input
                   type="text"
-                  aria-label="Bitcoin address, xpub, Ethereum address, or ENS name"
-                  placeholder="BTC address, xpub, 0x address, or vitalik.eth"
+                  aria-label="Address, xpub or ENS name"
+                  placeholder="Address, xpub or ENS name"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  className="h-13 sm:h-16 min-w-0 flex-1 bg-white px-4 sm:px-5 py-3.5 text-sm sm:text-lg text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
+                  className="h-14 sm:h-16 min-w-0 flex-1 bg-white px-4 sm:px-5 py-3.5 text-sm sm:text-base text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={checking}
-                  className="h-12 sm:h-16 bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 px-6 sm:px-9 text-base sm:text-xl font-bold text-white transition-colors whitespace-nowrap"
+                  className="h-13 sm:h-16 bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 px-6 sm:px-8 text-base sm:text-lg font-bold text-white transition-colors whitespace-nowrap"
                 >
-                  {checking ? 'checking...' : 'exposed?'}
+                  {checking ? 'Checking...' : 'Check address'}
                 </button>
               </form>
 
-              {/* Subtle Quick-Test Links underneath Search Bar */}
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-slate-400">
-                <span>Try a live check:</span>
+              {/* Simple Quick-Test Links */}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs sm:text-sm text-slate-400">
+                <span>Or try:</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -424,9 +427,20 @@ export default function App() {
                     setQuery(addr);
                     executeCheck(addr);
                   }}
-                  className="text-[#38BDF8] hover:underline"
+                  className="text-[#38BDF8] hover:underline font-medium"
                 >
-                  Exposed BTC (4.00 BTC)
+                  An exposed Bitcoin address
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('vitalik.eth');
+                    executeCheck('vitalik.eth');
+                  }}
+                  className="text-[#38BDF8] hover:underline font-medium"
+                >
+                  vitalik.eth
                 </button>
                 <span>·</span>
                 <button
@@ -436,33 +450,60 @@ export default function App() {
                     setQuery(safeContract);
                     executeCheck(safeContract);
                   }}
-                  className="text-[#38BDF8] hover:underline"
+                  className="text-[#38BDF8] hover:underline font-medium"
                 >
-                  Safe Contract (Eth2 Deposit)
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery('vitalik.eth');
-                    executeCheck('vitalik.eth');
-                  }}
-                  className="text-[#38BDF8] hover:underline"
-                >
-                  vitalik.eth
+                  A safe address
                 </button>
                 <span>·</span>
                 <button
                   type="button"
                   onClick={handleConnectBrowserWallet}
-                  className="text-[#38BDF8] hover:underline"
+                  className="text-[#38BDF8] hover:underline font-medium"
                 >
-                  Connect Browser Wallet
+                  Connect wallet
                 </button>
               </div>
 
+              <p className="mt-3 text-xs text-slate-400">
+                Free, no sign-up. We never ask for a private key or seed phrase.
+              </p>
+
+              {/* Safe at Rest vs Exposed — Plain-English Comparison Cards */}
+              <div className="mx-auto mt-10 grid max-w-2xl grid-cols-1 sm:grid-cols-2 gap-4 text-left">
+                <div className="rounded-xl border border-emerald-500/25 bg-[#0D1F2D]/80 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-emerald-300">Safe at rest</span>
+                    <code className="rounded bg-emerald-950/80 border border-emerald-500/30 px-2 py-0.5 text-[11px] text-emerald-200">
+                      hash(public key)
+                    </code>
+                  </div>
+                  <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300">
+                    An address that has never sent funds usually shows only a hash. Your public key
+                    stays hidden.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-rose-500/25 bg-[#1D1524]/80 p-5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-rose-300">Exposed</span>
+                    <code className="rounded bg-rose-950/80 border border-rose-500/30 px-2 py-0.5 text-[11px] text-rose-200">
+                      public key, visible to anyone
+                    </code>
+                  </div>
+                  <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-300">
+                    Sending from an address normally publishes its key. Some types, like Taproot,
+                    show it from the start.
+                  </p>
+                </div>
+              </div>
+
+              <p className="mx-auto mt-6 max-w-2xl text-xs sm:text-sm text-slate-400 leading-relaxed">
+                No known quantum computer can break these keys today. If yours is exposed, we guide
+                you through moving funds, signed in your own wallet.
+              </p>
+
               {searchError && (
-                <div className="mx-auto mt-5 max-w-xl rounded bg-red-950/80 border border-red-500/40 px-4 py-3 text-sm text-red-200">
+                <div className="mx-auto mt-6 max-w-xl rounded bg-red-950/80 border border-red-500/40 px-4 py-3 text-sm text-red-200">
                   {searchError}
                 </div>
               )}
@@ -476,16 +517,16 @@ export default function App() {
                 <section className="hibp-verdict-exposed w-full border-y border-red-400/30 px-5 py-10 text-center">
                   <div className="mx-auto max-w-4xl">
                     <h2 className="text-3xl sm:text-4xl font-extrabold text-white">
-                      Oh no — exposed!
+                      Your public key is exposed
                     </h2>
                     <p className="mx-auto mt-3 max-w-2xl text-base sm:text-lg text-red-100">
-                      Public key exposed on-chain across{' '}
+                      A visible public key was found on{' '}
                       <strong>
                         {report.exposedAddresses} of {report.totalAddresses}
                       </strong>{' '}
-                      scanned address(es) — putting{' '}
+                      checked address(es), holding{' '}
                       <strong className="underline">{report.exposedBalanceFormatted}</strong> (
-                      {report.exposedPercentage}%) at risk of quantum key recovery. Hygiene Grade:{' '}
+                      {report.exposedPercentage}%). Safety grade:{' '}
                       <strong>
                         {report.hygieneGrade} ({report.quantumExposureScore}/100)
                       </strong>
@@ -508,13 +549,13 @@ export default function App() {
                   {showConfetti && <ConfettiBurst />}
                   <div className="mx-auto max-w-3xl">
                     <h2 className="text-3xl sm:text-4xl font-extrabold text-white">
-                      Good news — no exposure found!
+                      Good news — your key is hidden
                     </h2>
                     <p className="mx-auto mt-3 max-w-2xl text-base sm:text-lg text-emerald-50">
-                      No exposed public keys holding funds were found across{' '}
-                      <strong>{report.totalAddresses}</strong> scanned address(es) (
-                      {report.totalBalanceFormatted}). Only cryptographic hashes exist on-chain (
-                      <strong>Grade {report.hygieneGrade} · 0/100 Exposure</strong>).
+                      None of your <strong>{report.totalAddresses}</strong> checked address(es) (
+                      {report.totalBalanceFormatted}) have a visible public key holding funds. Only
+                      a hash is shown on-chain (
+                      <strong>Grade {report.hygieneGrade}</strong>).
                     </p>
 
                     <form
@@ -658,7 +699,7 @@ export default function App() {
                   ~33%
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
-                  of all BTC in exposed addresses
+                  of all Bitcoin sits in exposed addresses
                 </div>
               </div>
               <div>
@@ -666,7 +707,7 @@ export default function App() {
                   {stats.totalAddressesChecked.toLocaleString()}
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
-                  addresses audited on this host
+                  addresses checked on this site
                 </div>
               </div>
               <div>
@@ -674,41 +715,44 @@ export default function App() {
                   {btcFees ? `${btcFees.halfHourFee} sat/vB` : 'Live'}
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
-                  current Bitcoin sweep fee
+                  current Bitcoin network fee
                 </div>
               </div>
               <div>
                 <div className="text-2xl sm:text-4xl font-extrabold text-white tabular-mono">
-                  FIPS 204
+                  Signed
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
-                  ML-DSA-65 signed certificates
+                  tamper-proof check receipts
                 </div>
               </div>
             </div>
           </section>
 
-          {/* Clean 3-Column Editorial "Why This Matters" */}
+          {/* Clean 3-Column Plain-English Explainer */}
           <section className="mx-auto max-w-5xl px-5 py-14">
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
               <div className="space-y-2">
-                <h3 className="text-lg font-bold text-white">Why exposed public keys matter</h3>
+                <h3 className="text-lg font-bold text-white">Why exposed keys matter</h3>
                 <p className="text-sm leading-relaxed text-slate-400">
-                  Quantum computers running Shor&apos;s algorithm attack exposed{' '}
-                  <code className="text-slate-200">secp256k1</code> public keys—not SHA-256 or Keccak-256 hashes. Spending once from a Bitcoin address or sending one Ethereum transaction (<code className="text-slate-200">nonce &gt; 0</code>) permanently publishes your public key on-chain.
+                  A future quantum computer could figure out a private key if the public key is
+                  visible on-chain. Spending from a Bitcoin address or sending from an Ethereum
+                  wallet usually publishes that key permanently.
                 </p>
               </div>
               <div className="space-y-2">
-                <h3 className="text-lg font-bold text-white">How address rotation protects you</h3>
+                <h3 className="text-lg font-bold text-white">How moving your funds helps</h3>
                 <p className="text-sm leading-relaxed text-slate-400">
-                  Fresh, unspent Bitcoin <code className="text-slate-200">P2WPKH</code> addresses and unused <code className="text-slate-200">nonce = 0</code> Ethereum accounts keep your public key hidden behind a cryptographic hash. Sweeping exposed funds into a fresh single-use address restores protection immediately.
+                  Moving your balance to a brand-new Receive address in your own wallet hides your
+                  public key behind a hash again. As long as you don&apos;t spend from the new
+                  address, it stays protected.
                 </p>
               </div>
               <div className="space-y-2">
-                <h3 className="text-lg font-bold text-white">Zero private keys, ever</h3>
+                <h3 className="text-lg font-bold text-white">Your keys never leave your wallet</h3>
                 <p className="text-sm leading-relaxed text-slate-400">
-                  Quantum Hygiene never asks for seed phrases or private keys. Unsigned{' '}
-                  <code className="text-slate-200">BIP174 PSBTs</code> and EVM sweeps are constructed 100% locally in your browser for offline signing on Coldcard, Ledger, Sparrow, or MetaMask.
+                  We never ask for your seed phrase or private key. You review and approve every
+                  move directly inside Ledger, Trezor, Sparrow, Coldcard, or MetaMask.
                 </p>
               </div>
             </div>
@@ -716,13 +760,13 @@ export default function App() {
         </main>
       )}
 
-      {/* ==================== PAGE 2: NOTIFY ME (WATCHTOWER) ==================== */}
+      {/* ==================== PAGE 2: ALERTS ==================== */}
       {page === 'notify' && (
         <main className="mx-auto w-full max-w-2xl flex-1 px-5 py-14">
-          <h1 className="text-3xl font-extrabold text-white">Notify Me</h1>
+          <h1 className="text-3xl font-extrabold text-white">Email alerts</h1>
           <p className="mt-2 text-base text-slate-300">
-            Get an email when an address you watch exposes its public key, when someone sends new funds to an
-            address that is already exposed, or when network fees drop low enough to sweep cheaply.
+            Get an email if an address you watch becomes exposed, receives new funds after being
+            exposed, or when network fees drop low enough to move funds cheaply.
           </p>
 
           <form onSubmit={handleSubscribeSubmit} className="mt-8 space-y-4 rounded-lg border border-slate-800 bg-[#142235] p-6">
@@ -843,10 +887,11 @@ export default function App() {
         <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h1 className="text-3xl font-extrabold text-white">xpub &amp; Treasury Monitor</h1>
+              <h1 className="text-3xl font-extrabold text-white">Watch a wallet</h1>
               <p className="mt-1 text-sm text-slate-300">
-                Audit entire HD wallets (<code className="text-white">xpub/ypub/zpub</code>), Output Descriptors, Coldcard/Sparrow exports, or Safe multisigs. Sealed in transit with{' '}
-                <strong className="text-[#38BDF8]">Hybrid X25519 + NIST FIPS 203 ML-KEM-768</strong>.
+                Save a watch-only address, <code className="text-white">xpub</code>, or hardware
+                wallet export so you can re-check your whole wallet with one click. Never paste a
+                private key.
               </p>
             </div>
             <label className="cursor-pointer rounded border border-slate-700 bg-[#142235] hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white">
@@ -942,11 +987,10 @@ export default function App() {
       {/* ==================== PAGE 4: SWEEP TOOL ==================== */}
       {page === 'sweep' && (
         <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14">
-          <h1 className="text-3xl font-extrabold text-white">Non-Custodial Address Sweep Tool</h1>
+          <h1 className="text-3xl font-extrabold text-white">Move exposed funds</h1>
           <p className="mt-2 text-sm text-slate-300">
-            Generate an unsigned <strong className="text-white">BIP174 PSBT</strong> (with{' '}
-            <code>nonWitnessUtxo</code>, <code>bip32Derivation</code>, and BIP125 RBF) or{' '}
-            <strong className="text-white">EVM Batch Sweep</strong> right in your browser.
+            Move funds out of an exposed address into a fresh address inside your own wallet. You
+            always review and sign everything on your own device.
           </p>
 
           {!report ? (
@@ -1146,42 +1190,48 @@ export default function App() {
       {page === 'about' && (
         <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14 space-y-8">
           <div>
-            <h1 className="text-3xl font-extrabold text-white">Who, What &amp; Why</h1>
+            <h1 className="text-3xl font-extrabold text-white">How exposure works</h1>
             <p className="mt-3 text-base leading-relaxed text-slate-300">
-              Right now, the most immediate quantum risk to cryptocurrency holders isn&apos;t broken blockchains or broken hash functions—it&apos;s{' '}
-              <strong className="text-white">reused addresses with exposed public keys</strong>.
+              No known quantum computer can break crypto keys today. Right now, the simplest way to
+              stay ahead is avoiding{' '}
+              <strong className="text-white">addresses whose public keys are already visible on-chain</strong>.
             </p>
           </div>
 
           <div className="space-y-6 text-sm leading-relaxed text-slate-300">
             <div>
               <h2 className="text-lg font-bold text-white">
-                1. Why are spent &amp; reused addresses vulnerable?
+                1. Why does sending from an address expose your key?
               </h2>
               <p className="mt-1.5">
-                When you receive Bitcoin at a fresh <code>P2PKH</code> or <code>P2WPKH</code> address—or fund a brand-new Ethereum account with <code>nonce = 0</code>—your public key is hidden behind a 160-bit cryptographic hash. Reversing a hash requires Grover&apos;s algorithm, which remains infeasible. However, the moment you sign an outgoing transaction, your raw{' '}
-                <code>secp256k1</code> public key is broadcast permanently on-chain (in Bitcoin witness/scriptSig data, or recoverable via Ethereum <code>ecrecover</code>), making any remaining or reused balance vulnerable to Shor&apos;s algorithm.
+                When you receive funds at a brand-new Bitcoin or Ethereum address, the blockchain
+                usually only sees a scrambled hash of your public key—keeping the key itself hidden.
+                The moment you send a transaction out of that address, your wallet has to reveal the
+                public key to prove you own the funds, leaving it visible on-chain forever.
               </p>
             </div>
 
             <div>
               <h2 className="text-lg font-bold text-white">
-                2. Why do I supply my own fresh destination address when sweeping?
+                2. Why do I need to paste my own new Receive address?
               </h2>
               <p className="mt-1.5">
-                Because Quantum Hygiene is strictly non-custodial. If a website generated a destination address for you, it would have to generate a private key in your browser. Instead, you generate a fresh unused Receive address inside your own hardware wallet (Coldcard, Ledger, Trezor, Sparrow, MetaMask)—or scan an <code>xpub</code> so Quantum Hygiene derives your next unused receive index automatically—and we verify on-chain that it has zero prior spends.
+                Because we never hold or generate private keys for you. Generating a new Receive
+                address inside your own wallet (Ledger, Trezor, MetaMask, Sparrow, or Coldcard)
+                guarantees that only you control the new address—and we verify on-chain that it has
+                never been spent from before.
               </p>
             </div>
 
             <div>
               <h2 className="text-lg font-bold text-white">
-                3. How does Quantum Hygiene use Post-Quantum Cryptography itself?
+                3. How do we protect your checks and watchlists?
               </h2>
               <p className="mt-1.5">
-                Watch-only public metadata lives in a fast relational SQLite database without heavy at-rest encryption bloat (since zero private keys are ever stored). Application attestations and passwordless session tokens are signed using{' '}
-                <strong>NIST FIPS 204 (ML-DSA-65)</strong>, audit logs are hash-chained with{' '}
-                <strong>SHA3-256</strong>, and sensitive watch-only <code>xpub</code> uploads are sealed in transit with{' '}
-                <strong>Hybrid X25519 + NIST FIPS 203 (ML-KEM-768)</strong>.
+                We only ever store public watch-only addresses—never seed phrases or private keys.
+                Every check receipt is signed with modern post-quantum signatures (NIST ML-DSA-65)
+                so anyone can verify it hasn&apos;t been altered, and watched wallet uploads are
+                encrypted in transit.
               </p>
             </div>
           </div>
