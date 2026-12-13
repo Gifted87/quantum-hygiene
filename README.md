@@ -1,223 +1,159 @@
-# Quantum Hygiene — Non-Custodial Public-Key Exposure Auditor & Address Rotation Tool
+# `;-- quantum hygiene`
 
-A non-custodial **Web UI** and **CLI** that scans Bitcoin (`xpub`/`ypub`/`zpub`/`tpub`/`upub`/`vpub` or address lists) and EVM (Ethereum, Arbitrum, Optimism, Base, Polygon, Sepolia) wallets for **on-chain public-key exposure**, computes an exact **Quantum Exposure Score (0–100)** and **Hygiene Grade (A+ to F)**, and constructs ready-to-sign **BIP174 PSBTs** or **EVM Batch Sweeps** to rotate funds into fresh, unexposed, single-use addresses with **zero private key exposure**.
-
----
-
-## Table of Contents
-
-- [Why Quantum Hygiene? (Threat Model)](#why-quantum-hygiene-threat-model)
-- [Exposure Classification Matrix](#exposure-classification-matrix)
-- [Quantum Exposure Score & Hygiene Grade](#quantum-exposure-score--hygiene-grade)
-- [Non-Custodial Security Guarantees](#non-custodial-security-guarantees)
-- [Monorepo Architecture](#monorepo-architecture)
-- [Installation & Build](#installation--build)
-- [CLI Reference](#cli-reference)
-- [Web UI Guide](#web-ui-guide)
-- [Core SDK Reference](#core-sdk-reference)
-- [Testing](#testing)
+> **The "Have I Been Pwned" for Post-Quantum Cryptocurrency Security.**
+> Check if your Bitcoin or Ethereum address has an exposed `secp256k1` public key on-chain, get alerted automatically via **Notify Me** if exposure changes or fees drop, verify **NIST FIPS 204 (`ML-DSA-65`)** Hygiene Certificates, and sweep exposed funds into fresh single-use addresses with a **100% client-side, zero-private-key** 3-step wallet-guided workflow.
 
 ---
 
-## Why Quantum Hygiene? (Threat Model)
+## Why This Exists
 
-The most immediate quantum computing threat to Bitcoin and Ethereum is **not** breaking SHA-256 or Keccak-256—it is **address reuse and spent addresses with exposed ECDSA/Schnorr (`secp256k1`) public keys**:
+Right now, the most immediate quantum threat to cryptocurrency holders isn't broken blockchains or broken hash functions—it's **reused and spent addresses with exposed public keys** (roughly 33% of BTC and massive amounts of ETH sit in exposed addresses).
 
-1. **Hashed Addresses at Rest (Quantum-Resistant Today):**
-   - An unspent Bitcoin `P2PKH` (`1...`), `P2WPKH` (`bc1q...`), or `P2SH` (`3...`) address only publishes `RIPEMD160(SHA256(pubkey))` on-chain.
-   - An EVM EOA (`0x...`) with `nonce === 0` only publishes the last 20 bytes of `Keccak256(pubkey)` on-chain.
-   - Reversing these hashes requires preimage attacks (where Grover's algorithm only offers a quadratic speedup, leaving 128-bit/160-bit hashes resilient).
-
-2. **Exposed Public Keys (Vulnerable to Shor's Algorithm):**
-   - **Bitcoin Spending Exposure:** The moment you spend from a `P2PKH`, `P2WPKH`, or `P2SH-P2WPKH` address, your raw `secp256k1` public key is broadcast in the transaction's `scriptSig` or `witness`. Any remaining UTXOs on that address—or future funds sent to it—have their public key permanently exposed on-chain.
-   - **Bitcoin Taproot (`P2TR`) & `P2PK`:** `P2TR` (`bc1p...`) encodes a 32-byte tweaked x-only public key directly in `scriptPubKey` at rest. Legacy `P2PK` embeds the raw public key in `scriptPubKey`.
-   - **EVM `nonce > 0` Exposure:** The moment an EVM EOA signs its first outgoing transaction (`nonce > 0`), its `secp256k1` public key is mathematically recoverable from the `(v, r, s)` ECDSA signature via `ecrecover`.
-
-**Quantum Hygiene** automates the audit of every address/UTXO and builds a single batched rotation transaction to sweep exposed funds into fresh, unexposed, single-use addresses.
+- **Quantum-safe at rest:** A fresh, unspent Bitcoin `P2WPKH` (`bc1q...`) address or an unused Ethereum EOA (`nonce = 0`) hides its public key behind a cryptographic hash (`RIPEMD-160(SHA-256)` or `Keccak-256`).
+- **Quantum-exposed:** The moment you spend from a Bitcoin address or sign a single outgoing Ethereum transaction (`nonce > 0`), your raw `secp256k1` public key is permanently broadcast on-chain, making any remaining or newly deposited funds vulnerable to Shor's algorithm.
+- **How Quantum Hygiene fixes it:** Paste any address, `xpub`/`ypub`/`zpub`, Output Descriptor, `0x` address, or ENS name (`vitalik.eth`) to get an instant factual verdict, then rotate exposed funds into a verified fresh (`0` prior spends) single-use address inside your own wallet.
 
 ---
 
-## Exposure Classification Matrix
+## Key Features
 
-### Bitcoin
+### 1. Have I Been Pwned–Style Instant Public Checker (`packages/web`)
+- **Single-Input Smart Detection:** Automatically detects Bitcoin mainnet/testnet addresses, `xpub`/`ypub`/`zpub`/`tpub`/`upub`/`vpub`, Output Descriptors, `0x` EVM addresses, and `*.eth` ENS names.
+- **Full-Bleed Verdict Bands:**
+  - **Exposed (`Oh no — exposed!`):** Crimson banner showing exact exposed balance, Hygiene Grade (`A+`–`F`), Quantum Exposure Score (`0`–`100`), and an inline **3-Step Wallet-Guided Sweep** right inside the verdict.
+  - **Safe (`Good news — no exposure found!`):** Emerald banner with confetti and an inline **Notify Me** subscription bar.
+- **Live On-Chain Data (Zero Mocks):** Queries real Bitcoin Esplora endpoints with automatic multi-host failover (`blockstream.info`, `mempool.emzy.de`, `mempool.space`) and live Ethereum/L2 JSON-RPC (`ethereum`, `arbitrum`, `optimism`, `base`, `polygon`, `sepolia`).
 
-| Script / State | Pubkey On-Chain? | Risk Level | Explanation |
-| :--- | :--- | :--- | :--- |
-| `P2PK` | **Yes** (in `scriptPubKey`) | `CRITICAL` | Raw ECDSA public key is directly embedded in the locking script. |
-| `P2PKH` / `P2WPKH` / `P2SH` (`spent_txo_count > 0`, `balance > 0`) | **Yes** (in `scriptSig` / `witness`) | `CRITICAL` / `HIGH` | Spending revealed the public key; remaining or reused UTXOs are exposed. |
-| `P2TR` (Taproot) | **Yes** (tweaked x-only key) | `MEDIUM` / `HIGH` | Output script contains a 32-byte tweaked public key at rest. |
-| `P2PKH` / `P2WPKH` / `P2SH` (`spent_txo_count === 0`) | **No** (hashed only) | `SAFE` | Only a cryptographic hash is on-chain; quantum-safe at rest. |
-| Empty (`balance === 0`, `spent === 0`) | **No** | `SAFE` | Unused address. |
+### 2. 3-Step Wallet-Guided Non-Custodial Sweep (`OneClickSweep`)
+Designed so both beginners and hardware-wallet power users can rotate exposed funds without ever exposing a private key:
+- **Step 1 — Pick Your Wallet:** Tailored button-by-button instructions for **Ledger, Trezor, Sparrow, Coldcard, BlueWallet, Electrum** (BTC) and **MetaMask/Rabby, Ledger/Trezor, Safe Multisig, Coinbase/Mobile** (EVM). If you scan an `xpub`, your next unused receive address is auto-derived and pre-filled.
+- **Step 2 — Live On-Chain Freshness Gate + Simple vs. Advanced Mode:**
+  - Every destination address is verified on-chain (`spent_txo_count === 0` / `nonce === 0`, blocking Taproot `P2TR` and already-spent addresses).
+  - **Simple Mode (BTC):** Copyable safe destination + scannable QR + exact **Send Max** checklist for Ledger Live, Trezor Suite, or mobile wallets—no `.psbt` jargon required.
+  - **Advanced Mode (BTC):** Builds unsigned **BIP174 `.psbt`** files locally in the browser (including `nonWitnessUtxo` for legacy `P2PKH`, `bip32Derivation`, BIP125 RBF, Consolidated or **1-to-1 Privacy Rotation** to avoid CIOH linking, air-gapped BC-UR QR, and detached `ML-DSA-65` integrity proof).
+  - **EVM Mode:** Builds ordered batch transfers (automatically sweeping **ERC-20 tokens before native ETH** so gas never runs out) with 1-click browser wallet signing (`eth_sendTransaction`) and **Safe Transaction Builder JSON** export.
+- **Step 3 — Re-Check & Confirm:** One-click **`I sent it — Re-check my address →`** button verifies the old address drops to `0` balance and flips to safe.
 
-### EVM (Ethereum, Arbitrum, Optimism, Base, Polygon, Sepolia)
+### 3. Notify Me Watchtower (`packages/server`)
+Production-ready continuous monitoring modeled after HIBP's *Notify Me*:
+- **Double Opt-In Confirmation:** Subscriptions start inactive (`verified = 0`) until the recipient clicks the 72-hour one-time confirmation link (rate-limited to 5 requests/email/hour to prevent inbox abuse).
+- **Baseline + State-Delta Detection:** Snapshots per-address balance, incoming count, and exposure state in SQLite (`watch_address_state`) and only alerts when:
+  - A watched address **flips** from unexposed → exposed while holding funds,
+  - An **already-exposed address receives a new deposit** (accidental reuse), or
+  - Network fees cross below your target threshold (**edge-triggered** with a configurable 24-hour cooldown).
+- **All-Workspace Background Scheduler:** Polls every verified subscription across all workspaces every 30 minutes (`WATCHTOWER_INTERVAL_MINS`), with Resend email delivery (`RESEND_API_KEY`) and RFC 8058 **1-click unsubscribe** links.
 
-| Account Type / Nonce | Pubkey On-Chain? | Risk Level | Explanation |
-| :--- | :--- | :--- | :--- |
-| EOA (`nonce >= 5`, `balance > 0`) | **Yes** (via `ecrecover`) | `CRITICAL` | Heavily reused EOA with public key recoverable from historical signatures. |
-| EOA (`1 <= nonce < 5`, `balance > 0`) | **Yes** (via `ecrecover`) | `HIGH` | EOA has signed outgoing tx(s); public key is recoverable on-chain. |
-| EOA (`nonce === 0`) | **No** (`Keccak256` hash) | `SAFE` | Fresh EOA; only the 20-byte address hash is on-chain. |
-| Smart Contract (`code !== 0x`) | **No** (at contract address) | `SAFE` | Contract account has no single EOA key (signer EOAs should still be audited). |
-
----
-
-## Quantum Exposure Score & Hygiene Grade
-
-The **Quantum Exposure Score** (`0` = fully quantum-safe, `100` = maximum exposure) is weighted by the proportion of total portfolio value sitting in exposed addresses, modulated by risk severity (`critical = 1.0`, `high = 0.85`, `medium = 0.45`, `safe = 0.0`) and an address-reuse penalty:
-
-| Score | Grade | Interpretation |
-| :--- | :--- | :--- |
-| `0` | `A+` | Zero exposed value at rest. |
-| `1 – 15` | `A` | Minimal exposure. |
-| `16 – 35` | `B` | Moderate exposure; schedule rotation. |
-| `36 – 60` | `C` | Significant value in exposed addresses. |
-| `61 – 80` | `D` | High exposure; rotate funds promptly. |
-| `81 – 100` | `F` | Critical exposure; nearly all funds sit behind exposed public keys. |
-
----
-
-## Non-Custodial Security Guarantees
-
-- **Zero Private Key Exposure:** Neither the CLI nor the Web UI ever asks for, stores, or transmits seed phrases (`xprv`), WIF keys, or private keys.
-- **100% Client-Side Execution:** All address derivation, exposure classification, PSBT serialization, and EVM batch payload construction run locally in Node.js or the browser.
-- **Hardware-Wallet-Ready BIP174 PSBTs:**
-  - Automatically fetches raw transaction hex (`GET /tx/{txid}/hex`) for legacy `P2PKH` inputs to populate `nonWitnessUtxo` (preventing hardware-wallet signing rejections).
-  - Populates `witnessUtxo` for SegWit (`P2WPKH`, `P2TR`, `P2SH-P2WPKH`) inputs.
-  - Attaches `bip32Derivation` (`masterFingerprint`, derivation path, compressed `pubkey`) when scanning `xpub`/`ypub`/`zpub` keys for seamless signing in **Sparrow**, **Coldcard**, **Ledger**, and **Electrum**.
-- **EVM Batching & Safe Support:** Generates unsigned EIP-1559 (`type: 2`) transactions deducting exact gas (`21000 * maxFeePerGas`) for direct EIP-1193 wallet signing, alongside **Safe Transaction Builder v1.0** batch JSON.
+### 4. Practical Post-Quantum Cryptography (Zero Heavy Encryption at Rest)
+Because **no private keys, seed phrases, or `xprv`s ever touch the app or database**, SQLite stores fast, plain relational watch-only tables while NIST PQC protects integrity and transit:
+- **NIST FIPS 204 (`ML-DSA-65`):** Signs every audit certificate (`/v1/attestations/:id`), detached PSBT/batch proofs, and stateless user session tokens.
+- **NIST FIPS 203 (`X25519 + ML-KEM-768` Hybrid Envelope):** Seals watch-only `xpub`/descriptor uploads in transit against *Harvest Now, Decrypt Later* interception.
+- **`SHA3-256` Hash Chaining:** Links sequential `audit_runs` rows in SQLite (`row_hash = SHA3-256(prev_hash || canonical_report)`) for tamper-evident audit history.
 
 ---
 
 ## Monorepo Architecture
 
-```text
-quantum-hygiene/
-├── packages/
-│   ├── core/          # @quantum-hygiene/core — Shared TypeScript engine
-│   │   ├── src/btc.ts       # xpub/ypub/zpub derivation, Esplora scanner, BIP174 PSBT builder
-│   │   ├── src/evm.ts       # EVM JSON-RPC scanner, EIP-1559 fee fetcher, Batch & Safe JSON builder
-│   │   ├── src/scoring.ts   # Quantum Exposure Score & Hygiene Grade calculator
-│   │   ├── src/presets.ts   # Real public mainnet address presets (no mocked balances/UTXOs)
-│   │   ├── src/types.ts     # Shared TypeScript interfaces
-│   │   └── src/core.test.ts # Node test suite
-│   ├── cli/           # @quantum-hygiene/cli — Terminal CLI (`quantum-hygiene`)
-│   │   └── src/index.ts
-│   └── web/           # @quantum-hygiene/web — React + Vite + Tailwind + shadcn/ui + Geist UI
-│       ├── src/App.tsx
-│       └── src/components/ui/
-└── package.json       # npm workspaces root
-```
+| Package | Responsibility | Key Tech |
+| :--- | :--- | :--- |
+| **`packages/core`** | BTC `xpub`/descriptor derivation, Esplora failover scanner, BIP174 PSBT builder (Consolidated + 1-to-1 Privacy + RBF), EVM cross-chain/EIP-7702/ERC-20/Safe scanner, and NIST PQC primitives (`ML-DSA-65`, `X25519+ML-KEM-768`, `SHA3-256`). | TypeScript, `bitcoinjs-lib`, `bip32`, `ethers` v6, `@noble/post-quantum`, `@noble/hashes`, `@noble/curves` |
+| **`packages/server`** | Hosted REST API, multi-workspace Watchtower scheduler, double opt-in & 1-click unsubscribe, passwordless magic-link & wallet auth (`ML-DSA-65` tokens), Developer API key gateway, and **SQLite (WAL mode)** persistence. | Node.js 26 (`node:sqlite`), Hono, `@hono/node-server` |
+| **`packages/web`** | Have I Been Pwned–modeled web application (`Home`, `Notify Me`, `xpub & Treasury`, `Sweep Tool`, `API`, `Who, What & Why`) with 3-step wallet-guided sweeps and offline `ML-DSA-65` certificate verification. | React 18, Vite 5, Tailwind CSS, `Inter` + `JetBrains Mono`, `qrcode` |
+| **`packages/cli`** | Terminal exposure auditor, hosted API client, offline `ML-DSA-65` certificate verifier (`verify`), and BIP174 PSBT / EVM batch generator (`--privacy-mode one-to-one`). | `commander`, `chalk` |
 
 ---
 
-## Installation & Build
+## Local Development
 
-**Prerequisites:** Node.js `>= 20` and `npm`.
+### Prerequisites
+- **Node.js 22.5+ / 26+** (uses built-in `node:sqlite` `DatabaseSync` — zero native C++ build tools required)
 
+### 1. Install, Build & Test
 ```bash
-git clone https://github.com/Gifted87/quantum-hygiene.git
-cd quantum-hygiene
 npm install
 npm run build
-```
-
----
-
-## CLI Reference
-
-Run via `npm run cli -- <command>` (or install globally via `npm link` in `packages/cli` to invoke `quantum-hygiene` directly).
-
-### `scan` — Audit On-Chain Public-Key Exposure
-
-```bash
-# Scan a Bitcoin xpub / ypub / zpub (with BIP84/49/44 auto-detection & gap-limit discovery)
-npm run cli -- scan --chain btc --xpub zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs
-
-# Scan specific Bitcoin addresses
-npm run cli -- scan --chain btc --network mainnet --addresses bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq,bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh
-
-# Scan live public mainnet BTC preset
-npm run cli -- scan --chain btc --preset
-
-# Scan EVM addresses (Ethereum, Arbitrum, Optimism, Base, Polygon, Sepolia)
-npm run cli -- scan --chain evm --network ethereum --addresses 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
-
-# Output machine-readable JSON
-npm run cli -- scan --chain btc --preset --json
-```
-
-### `sweep` — Build Ready-to-Sign PSBT or EVM Batch Sweep
-
-```bash
-# Build a BIP174 PSBT sweeping exposed BTC UTXOs into fresh address(es)
-# (Automatically fetches live Mempool.space halfHourFee if --fee-rate is omitted)
-npm run cli -- sweep --chain btc \
-  --xpub zpub6r... \
-  --to bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 \
-  --out ./sweep.psbt
-
-# Build an EVM batch sweep (auto-fetches live RPC EIP-1559 fees if --gas-price is omitted)
-npm run cli -- sweep --chain evm --network ethereum \
-  --addresses 0xYourExposedEOA \
-  --to 0xYourFreshNonceZeroAddress \
-  --out ./evm-sweep.json
-```
-
-#### CLI Options
-
-| Flag | Description |
-| :--- | :--- |
-| `-c, --chain <chain>` | Target chain: `btc` or `evm` (default: `btc`) |
-| `-n, --network <network>` | `mainnet`, `testnet`, `ethereum`, `arbitrum`, `optimism`, `base`, `polygon`, `sepolia` |
-| `-a, --addresses <list>` | Comma-separated list of addresses |
-| `-x, --xpub <key>` | Bitcoin extended public key (`xpub`, `ypub`, `zpub`, `tpub`, `upub`, `vpub`) |
-| `-g, --gap-limit <n>` | Gap limit for xpub discovery (default: `5`) |
-| `-r, --rpc <url>` | Custom EVM JSON-RPC URL or Esplora API base URL |
-| `-t, --to <addresses>` | Fresh destination address(es) (comma-separated for BTC multi-output rotation) |
-| `--fee-rate <satPerVb>` | BTC fee rate in sat/vB (defaults to live Mempool `halfHourFee`) |
-| `--gas-price <gwei>` | EVM `maxFeePerGas` in Gwei (defaults to live RPC `getFeeData()`) |
-| `--include-safe` | Also consolidate already-safe unexposed UTXOs/EOAs |
-| `-o, --out <file>` | Write Base64 PSBT or EVM Batch JSON to disk |
-| `--preset` | Scan real public mainnet example addresses live |
-| `--json` | Output raw JSON |
-
----
-
-## Web UI Guide
-
-Start the local web application:
-
-```bash
-npm run dev:web
-```
-
-Open `http://localhost:5173/` in your browser.
-
-### UI Stack & Features
-- **Design System:** Built with **Tailwind CSS**, **shadcn/ui** components (`Card`, `Button`, `Badge`, `Tabs`, `Checkbox`, `Input`), **Radix UI** primitives, and **Geist / Geist Mono** (`tabular-nums`) typography.
-- **Live Fee Telemetry:** Header bar and fee selector automatically pull live `sat/vB` tiers (`Economy`, `Standard`, `Priority`) from Mempool.space and `Gwei` gas data from EVM JSON-RPC.
-- **Wallet Connect:** Connect MetaMask / Rabby / any EIP-1193 browser wallet on the EVM tab to audit your connected account and sign rotation transactions directly.
-- **Granular Sweep Selection:** Filter by `All` or `Exposed`, toggle individual addresses via checkboxes, preview `Base64` / `Hex` PSBTs or `Safe Batch JSON`, and download `.psbt` / `.json` files.
-
----
-
-## Core SDK Reference
-
-`@quantum-hygiene/core` can be imported directly into other TypeScript/Node.js or browser applications:
-
-- `scanBtcXpub({ xpub, gapLimit, apiUrl })` → `Promise<ScanReport>`
-- `scanBtcAddresses({ addresses, network, apiUrl })` → `Promise<ScanReport>`
-- `fetchLiveBtcFeeRates(network, apiUrl)` → `Promise<BtcFeeRates>`
-- `buildSweepPsbt({ report, destinationAddresses, feeRateSatPerVb, includeSafeUtxos, selectedAddresses })` → `BtcPsbtResult`
-- `scanEvmAddresses({ addresses, network, rpcUrl })` → `Promise<ScanReport>`
-- `fetchLiveEvmFeeData(network, rpcUrl)` → `Promise<EvmFeeDataGwei>`
-- `buildEvmBatchSweep({ report, destinationAddress, gasPriceGwei, priorityFeeGwei, includeSafeEoas, selectedAddresses })` → `EvmBatchSweepResult`
-
----
-
-## Testing
-
-```bash
 npm test
 ```
 
-Runs the `@quantum-hygiene/core` test suite covering hygiene grade calculation, BTC/EVM exposure classification, BIP84 `zpub` parsing, BIP174 PSBT generation with `bip32Derivation`, and EVM batch sweep + Safe JSON generation.
+### 2. Run Locally
+```bash
+# Terminal 1: Start Hono + SQLite + Watchtower API on http://localhost:8787
+npm run start:server
+
+# Terminal 2: Start Vite Web UI on http://localhost:5173 (proxies /api and /v1 to :8787)
+npm run dev:web
+```
+
+### 3. CLI Usage
+```bash
+# Instant auto-detect exposure check (local or via hosted API)
+npm run cli -- check bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh
+npm run cli -- check vitalik.eth --api http://localhost:8787
+
+# Verify any ML-DSA-65 signed Quantum Hygiene Certificate offline
+npm run cli -- verify http://localhost:8787/v1/attestations/aud_xxxxxxxxxxxx
+
+# Build privacy-preserving 1-to-1 BIP174 PSBTs with live destination freshness verification
+npm run cli -- sweep --chain btc --xpub zpub6r... --privacy-mode one-to-one --to bc1qfresh1...,bc1qfresh2...
+```
+
+---
+
+## Deployment Guide (Vercel vs. Backend Server)
+
+> **Important:** You **cannot** host `packages/server` on Vercel Serverless Functions because it relies on a **persistent SQLite database (`node:sqlite` WAL file)** and a **long-running 30-minute Watchtower background scheduler**. Serverless platforms wipe `/tmp` and freeze processes between requests.
+
+### Option A (Recommended): Deploy Backend on Your Server + Frontend on Vercel
+1. **Deploy `packages/server` first** on a persistent server/VPS, **Fly.io**, **Railway**, or **Render** (using the included `Dockerfile` and mounting a persistent volume at `/data`):
+   ```bash
+   docker build -t quantum-hygiene .
+   docker run -d --name quantum-hygiene -p 8787:8787 \
+     -v qh_data:/data \
+     -e QH_DB_PATH=/data/quantum-hygiene.db \
+     -e QH_PUBLIC_URL=https://your-frontend.vercel.app \
+     -e RESEND_API_KEY=re_xxxxxxxxx \
+     -e QH_FROM_EMAIL="Quantum Hygiene <alerts@yourdomain.com>" \
+     -e WATCHTOWER_INTERVAL_MINS=30 \
+     quantum-hygiene
+   ```
+   Expose port `8787` behind HTTPS (e.g., `https://api.yourdomain.com` via Caddy, Nginx, or Cloudflare Tunnel).
+2. **Deploy `packages/web` on Vercel:**
+   - Import the repo in Vercel and set **Build Command** to `npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/web` and **Output Directory** to `packages/web/dist`.
+   - Set Environment Variable: `VITE_API_BASE_URL=https://api.yourdomain.com`.
+   - Optional: add a `vercel.json` rewrite for `/v1/*` and `/api/*` → `https://api.yourdomain.com/:path*` so email confirm/unsubscribe links on `QH_PUBLIC_URL` route seamlessly to your backend.
+
+### Option B: Single Server / Docker + Litestream
+Run the `Dockerfile` on a single VPS/Fly.io machine behind Caddy/Nginx (serving `packages/web/dist` as static files and proxying `/api` + `/v1` to `localhost:8787`), paired with `litestream.yml` for continuous 10-second SQLite WAL backups to Cloudflare R2 or AWS S3.
+
+---
+
+## Environment Variables (`packages/server`)
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `PORT` | `8787` | HTTP port for the Hono API server |
+| `QH_DB_PATH` | `./quantum-hygiene.db` | Path to persistent SQLite database file |
+| `QH_PUBLIC_URL` | `http://localhost:5173` | Public frontend URL used in email confirmation, alert, and unsubscribe links |
+| `RESEND_API_KEY` | *(unset)* | Resend API key for real outbound emails (logs to console in dev when unset) |
+| `QH_FROM_EMAIL` | `Quantum Hygiene <alerts@quantumhygiene.io>` | Verified sender address in Resend |
+| `WATCHTOWER_INTERVAL_MINS` | `30` | Minutes between Watchtower passes (`0` disables background polling) |
+| `QH_FEE_ALERT_COOLDOWN_HOURS` | `24` | Minimum hours between repeated low-fee window alerts |
+
+---
+
+## REST API Reference
+
+| Endpoint | Description |
+| :--- | :--- |
+| `POST /v1/exposure/check` | Auto-detect BTC address, `xpub`, descriptor, EVM `0x`, or ENS; returns live report + `ML-DSA-65` attestation |
+| `GET /v1/exposure/btc/:address` | Instant single BTC address lookup |
+| `GET /v1/exposure/evm/:addressOrEns` | Instant EVM / ENS + EIP-7702 + cross-chain + ERC-20 exposure lookup |
+| `POST /v1/verify-destination` | Live on-chain destination freshness check (`0` prior spends / `nonce = 0`) |
+| `GET /v1/attestations/:auditId` | Public verifiable `ML-DSA-65` + `SHA3-256` Hygiene Certificate |
+| `POST /v1/notify/subscribe` | Public *Notify Me* subscription (sends 72h double opt-in confirmation link) |
+| `GET /v1/notify/confirm?token=...` | Confirms subscription, snapshots baseline state, and activates alerts |
+| `GET/POST /v1/notify/unsubscribe?sub=...&token=...` | RFC 8058 1-click unsubscribe (removes subscription + watch-only record) |
+| `GET /api/pqc/public-keys` | Server's `ML-DSA-65` and `X25519+ML-KEM-768` public keys |
+| `POST /api/auth/magic-link` & `/verify-magic-link` | Passwordless email login issuing `ML-DSA-65` signed session tokens |
+| `GET/POST/DELETE /api/keys` | Manage `qh_live_...` Developer API keys (stored as `SHA3-256` hashes) |
+| `GET/POST/DELETE /api/wallets` | Manage watch-only wallets (supports `X25519+ML-KEM-768` encrypted envelopes) |
+| `POST /api/watchtower/run` | Trigger an immediate Watchtower pass for the current workspace |

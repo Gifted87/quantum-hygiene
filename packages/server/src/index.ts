@@ -1,0 +1,29 @@
+import { serve } from '@hono/node-server';
+import { QuantumHygieneDb } from './db.js';
+import { createApp } from './app.js';
+import { publicBaseUrl, startWatchtowerScheduler } from './watchtower.js';
+
+const port = Number(process.env.PORT || 8787);
+const store = new QuantumHygieneDb();
+const app = createApp(store);
+
+console.log(`Quantum Hygiene Hosted API + SQLite starting on http://localhost:${port}`);
+console.log(`ML-DSA-65 Public Key: ${store.keys.mldsa.publicKeyHex.slice(0, 32)}...`);
+console.log(`Hybrid X25519+ML-KEM-768 ready for in-transit watchlists.`);
+
+serve({ fetch: app.fetch, port });
+
+// Watchtower background poller: checks every verified subscription across all workspaces.
+// Default every 30 minutes; set WATCHTOWER_INTERVAL_MINS=0 to disable.
+const rawInterval = process.env.WATCHTOWER_INTERVAL_MINS;
+const watchIntervalMins = rawInterval === undefined || rawInterval === '' ? 30 : Number(rawInterval);
+if (watchIntervalMins > 0) {
+  startWatchtowerScheduler(store, watchIntervalMins);
+  console.log(
+    `Watchtower enabled: every ${watchIntervalMins} min. Email: ${
+      process.env.RESEND_API_KEY ? 'Resend' : 'console log (set RESEND_API_KEY to send real email)'
+    }. Links point to ${publicBaseUrl()}.`
+  );
+} else {
+  console.log('Watchtower disabled (WATCHTOWER_INTERVAL_MINS=0).');
+}

@@ -1,15 +1,17 @@
 {
   "name": "quantum-hygiene",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
-  "description": "Non-custodial Quantum Hygiene & Address Rotation Tool (Web UI + CLI) for Bitcoin (PSBT) and EVM",
+  "description": "Hosted Post-Quantum Crypto Exposure Checker, Watchtower & Non-Custodial Address Rotation Suite (Web UI + Hosted API/SQLite + CLI)",
   "workspaces": [
     "packages/*"
   ],
   "scripts": {
-    "build": "npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/cli && npm run build --workspace=@quantum-hygiene/web",
+    "build": "npm run build --workspace=@quantum-hygiene/core && npm run build --workspace=@quantum-hygiene/server && npm run build --workspace=@quantum-hygiene/cli && npm run build --workspace=@quantum-hygiene/web",
+    "dev:server": "npm run dev --workspace=@quantum-hygiene/server",
     "dev:web": "npm run dev --workspace=@quantum-hygiene/web",
+    "start:server": "npm run start --workspace=@quantum-hygiene/server",
     "cli": "npm run start --workspace=@quantum-hygiene/cli --",
-    "test": "npm run test --workspace=@quantum-hygiene/core"
+    "test": "npm run test --workspace=@quantum-hygiene/core && npm run test --workspace=@quantum-hygiene/server"
   }
 }

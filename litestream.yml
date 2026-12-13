@@ -1,0 +1,11 @@
+# Litestream continuous SQLite replication config for Fly.io / Hetzner / Railway
+dbs:
+  - path: /data/quantum-hygiene.db
+    replicas:
+      - type: s3
+        bucket: ${LITESTREAM_S3_BUCKET}
+        path: quantum-hygiene.db
+        endpoint: ${LITESTREAM_S3_ENDPOINT}
+        region: auto
+        retention: 168h
+        sync-interval: 10s

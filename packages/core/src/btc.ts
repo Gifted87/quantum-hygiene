@@ -8,6 +8,7 @@ import {
   BtcPsbtOutput,
   BtcPsbtResult,
   BtcUtxo,
+  DestinationFreshnessResult,
   ExposureReason,
   RiskLevel,
   ScanReport,
@@ -31,11 +32,19 @@ export function getBitcoinJsNetwork(network: BtcNetwork): bitcoin.Network {
   return network === 'testnet' ? bitcoin.networks.testnet : bitcoin.networks.bitcoin;
 }
 
-export function getEsploraBaseUrl(network: BtcNetwork, customApiUrl?: string): string {
-  if (customApiUrl) return customApiUrl.replace(/\/+$/, '');
+export function getEsploraBaseUrls(network: BtcNetwork, customApiUrl?: string): string[] {
+  if (customApiUrl) return [customApiUrl.replace(/\/+$/, '')];
   return network === 'testnet'
-    ? 'https://mempool.space/testnet/api'
-    : 'https://mempool.space/api';
+    ? ['https://blockstream.info/testnet/api', 'https://mempool.space/testnet/api']
+    : [
+        'https://blockstream.info/api',
+        'https://mempool.emzy.de/api',
+        'https://mempool.space/api',
+      ];
+}
+
+export function getEsploraBaseUrl(network: BtcNetwork, customApiUrl?: string): string {
+  return getEsploraBaseUrls(network, customApiUrl)[0];
 }
 
 /**
@@ -231,20 +240,50 @@ interface EsploraUtxoResponse {
   };
 }
 
-async function fetchJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T> {
+  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} fetching ${url}`);
   }
   return (await res.json()) as T;
 }
 
-async function fetchText(url: string): Promise<string> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status} fetching ${url}`);
+async function fetchEsploraJson<T>(
+  path: string,
+  network: BtcNetwork,
+  customApiUrl?: string
+): Promise<T> {
+  const bases = getEsploraBaseUrls(network, customApiUrl);
+  let lastErr: Error | null = null;
+  for (const base of bases) {
+    try {
+      return await fetchJsonWithTimeout<T>(`${base}${path}`);
+    } catch (err) {
+      lastErr = err as Error;
+    }
   }
-  return (await res.text()).trim();
+  throw lastErr ?? new Error(`Failed to fetch Esplora endpoint ${path}`);
+}
+
+async function fetchEsploraText(
+  path: string,
+  network: BtcNetwork,
+  customApiUrl?: string
+): Promise<string> {
+  const bases = getEsploraBaseUrls(network, customApiUrl);
+  let lastErr: Error | null = null;
+  for (const base of bases) {
+    try {
+      const res = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} fetching ${base}${path}`);
+      }
+      return (await res.text()).trim();
+    } catch (err) {
+      lastErr = err as Error;
+    }
+  }
+  throw lastErr ?? new Error(`Failed to fetch Esplora text endpoint ${path}`);
 }
 
 export interface BtcFeeRates {
@@ -258,8 +297,31 @@ export async function fetchLiveBtcFeeRates(
   network: BtcNetwork = 'mainnet',
   apiUrl?: string
 ): Promise<BtcFeeRates> {
-  const baseUrl = getEsploraBaseUrl(network, apiUrl);
-  return await fetchJson<BtcFeeRates>(`${baseUrl}/v1/fees/recommended`);
+  const mempoolBases = apiUrl
+    ? [apiUrl.replace(/\/+$/, '')]
+    : network === 'testnet'
+    ? ['https://mempool.space/testnet/api']
+    : ['https://mempool.emzy.de/api', 'https://mempool.space/api'];
+
+  for (const base of mempoolBases) {
+    try {
+      return await fetchJsonWithTimeout<BtcFeeRates>(`${base}/v1/fees/recommended`, 6000);
+    } catch {
+      // Try next fee source
+    }
+  }
+
+  // Fallback to Blockstream Esplora /fee-estimates
+  const esploraBase =
+    apiUrl?.replace(/\/+$/, '') ||
+    (network === 'testnet' ? 'https://blockstream.info/testnet/api' : 'https://blockstream.info/api');
+  const est = await fetchJsonWithTimeout<Record<string, number>>(`${esploraBase}/fee-estimates`, 6000);
+  return {
+    fastestFee: Math.max(1, Math.ceil(est['1'] ?? est['2'] ?? 8)),
+    halfHourFee: Math.max(1, Math.ceil(est['3'] ?? est['4'] ?? 6)),
+    hourFee: Math.max(1, Math.ceil(est['6'] ?? 4)),
+    minimumFee: Math.max(1, Math.floor(est['144'] ?? est['504'] ?? 1)),
+  };
 }
 
 export async function auditSingleBtcAddress(params: {
@@ -271,10 +333,13 @@ export async function auditSingleBtcAddress(params: {
   masterFingerprintHex?: string;
 }): Promise<AddressAudit> {
   const { address, network, apiUrl, derivationPath, pubkeyHex, masterFingerprintHex } = params;
-  const baseUrl = getEsploraBaseUrl(network, apiUrl);
   const scriptType = detectBtcScriptType(address, network);
 
-  const info = await fetchJson<EsploraAddressResponse>(`${baseUrl}/address/${address}`);
+  const info = await fetchEsploraJson<EsploraAddressResponse>(
+    `/address/${address}`,
+    network,
+    apiUrl
+  );
   const fundedCount = info.chain_stats.funded_txo_count + info.mempool_stats.funded_txo_count;
   const spentCount = info.chain_stats.spent_txo_count + info.mempool_stats.spent_txo_count;
   const fundedSum = info.chain_stats.funded_txo_sum + info.mempool_stats.funded_txo_sum;
@@ -284,14 +349,18 @@ export async function auditSingleBtcAddress(params: {
   let utxos: BtcUtxo[] = [];
   if (balanceSats > 0) {
     try {
-      const rawUtxos = await fetchJson<EsploraUtxoResponse[]>(`${baseUrl}/address/${address}/utxo`);
+      const rawUtxos = await fetchEsploraJson<EsploraUtxoResponse[]>(
+        `/address/${address}/utxo`,
+        network,
+        apiUrl
+      );
       const scriptPubKeyHex = getScriptPubKeyHexForAddress(address, network);
 
       utxos = await Promise.all(
         rawUtxos.map(async (u) => {
           let nonWitnessUtxoHex: string | undefined;
           if (scriptType === 'P2PKH') {
-            nonWitnessUtxoHex = await fetchText(`${baseUrl}/tx/${u.txid}/hex`);
+            nonWitnessUtxoHex = await fetchEsploraText(`/tx/${u.txid}/hex`, network, apiUrl);
           }
           return {
             txid: u.txid,
@@ -367,13 +436,92 @@ export async function scanBtcAddresses(params: {
   });
 }
 
+export async function verifyBtcDestinationFreshness(
+  address: string,
+  network: BtcNetwork = 'mainnet',
+  apiUrl?: string
+): Promise<DestinationFreshnessResult> {
+  const trimmed = address.trim();
+  const btcNet = getBitcoinJsNetwork(network);
+  try {
+    bitcoin.address.toOutputScript(trimmed, btcNet);
+  } catch {
+    return {
+      address: trimmed,
+      chain: 'btc',
+      network,
+      isFresh: false,
+      outgoingCount: 0,
+      incomingCount: 0,
+      reason: `Invalid Bitcoin ${network} address format or checksum.`,
+    };
+  }
+
+  const info = await fetchEsploraJson<EsploraAddressResponse>(
+    `/address/${trimmed}`,
+    network,
+    apiUrl
+  );
+  const incomingCount = info.chain_stats.funded_txo_count + info.mempool_stats.funded_txo_count;
+  const outgoingCount = info.chain_stats.spent_txo_count + info.mempool_stats.spent_txo_count;
+  const scriptType = detectBtcScriptType(trimmed, network);
+
+  if (scriptType === 'P2TR') {
+    return {
+      address: trimmed,
+      chain: 'btc',
+      network,
+      isFresh: false,
+      outgoingCount,
+      incomingCount,
+      reason: 'Destination is Taproot (P2TR), which encodes a 32-byte tweaked public key at rest. Use a fresh unspent P2WPKH (bc1q...) address instead.',
+    };
+  }
+
+  if (outgoingCount > 0) {
+    return {
+      address: trimmed,
+      chain: 'btc',
+      network,
+      isFresh: false,
+      outgoingCount,
+      incomingCount,
+      reason: `Destination address has already spent ${outgoingCount} time(s) — its public key is ALREADY EXPOSED on-chain!`,
+    };
+  }
+
+  if (incomingCount > 0) {
+    return {
+      address: trimmed,
+      chain: 'btc',
+      network,
+      isFresh: true,
+      outgoingCount: 0,
+      incomingCount,
+      reason: `Address has never spent (public key unexposed), though it already received ${incomingCount} tx(s). A brand-new unused address is even better for privacy.`,
+    };
+  }
+
+  return {
+    address: trimmed,
+    chain: 'btc',
+    network,
+    isFresh: true,
+    outgoingCount: 0,
+    incomingCount: 0,
+    reason: 'Verified fresh single-use address (0 prior transactions, public key completely unexposed).',
+  };
+}
+
 export async function scanBtcXpub(params: {
   xpub: string;
   gapLimit?: number;
   apiUrl?: string;
+  masterFingerprintHex?: string;
 }): Promise<ScanReport> {
   const { node, scriptType, network } = parseExtendedPubKey(params.xpub);
-  const masterFingerprintHex = Buffer.from(node.fingerprint).toString('hex');
+  const masterFingerprintHex =
+    params.masterFingerprintHex || Buffer.from(node.fingerprint).toString('hex');
   const gapLimit = params.gapLimit ?? 5;
   const audits: AddressAudit[] = [];
   const suggestedFreshAddresses: string[] = [];
@@ -533,6 +681,7 @@ export function buildSweepPsbt(params: {
     const inputData: Parameters<typeof psbt.addInput>[0] = {
       hash: u.txid,
       index: u.vout,
+      sequence: 0xfffffffd, // Opt-in BIP125 RBF by default
     };
 
     if (type === 'P2PKH' && u.nonWitnessUtxoHex) {
@@ -602,4 +751,46 @@ export function buildSweepPsbt(params: {
     skippedDustUtxos,
     warnings,
   };
+}
+
+/**
+ * Privacy-Preserving 1-to-1 Rotation: builds one independent BIP174 PSBT per
+ * selected source address to avoid Common-Input-Ownership Heuristic (CIOH) linking.
+ */
+export function buildPrivacyRotationPsbts(params: {
+  report: ScanReport;
+  destinationAddresses: string[];
+  feeRateSatPerVb?: number;
+  selectedAddresses?: string[];
+}): BtcPsbtResult[] {
+  const { report, destinationAddresses, feeRateSatPerVb = 15, selectedAddresses } = params;
+  const cleanDests = destinationAddresses.map((d) => d.trim()).filter(Boolean);
+  const selectedSet = selectedAddresses ? new Set(selectedAddresses) : null;
+
+  const sources = report.addresses.filter((a) => {
+    if (BigInt(a.balanceSmallestUnit) <= 0n || !a.utxos || a.utxos.length === 0) return false;
+    return selectedSet ? selectedSet.has(a.address) : a.pubkeyExposed;
+  });
+
+  if (sources.length === 0) {
+    throw new Error('No spendable exposed source addresses found for 1-to-1 rotation.');
+  }
+  if (cleanDests.length < sources.length) {
+    throw new Error(
+      `1-to-1 privacy rotation requires at least ${sources.length} distinct fresh destination address(es) (provided ${cleanDests.length}).`
+    );
+  }
+
+  return sources.map((src, idx) => {
+    const singlePsbt = buildSweepPsbt({
+      report,
+      destinationAddresses: [cleanDests[idx]],
+      feeRateSatPerVb,
+      selectedAddresses: [src.address],
+    });
+    return {
+      ...singlePsbt,
+      sourceAddress: src.address,
+    };
+  });
 }

@@ -1,950 +1,1200 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Check,
-  Copy,
-  Download,
-  KeyRound,
-  Lock,
-  RefreshCw,
-  Shield,
-  Wallet,
-} from 'lucide-react';
+import { ChangeEvent, FormEvent, useEffect, useState } from 'react';
 import {
   BtcFeeRates,
-  BtcNetwork,
-  BtcPsbtResult,
-  Chain,
-  EvmBatchSweepResult,
   EvmFeeDataGwei,
-  EvmNetwork,
   PUBLIC_BTC_PRESET_ADDRESSES,
-  PUBLIC_EVM_PRESET_ADDRESSES,
+  PqcAttestation,
   ScanReport,
-  buildEvmBatchSweep,
-  buildSweepPsbt,
   fetchLiveBtcFeeRates,
   fetchLiveEvmFeeData,
-  scanBtcAddresses,
-  scanBtcXpub,
-  scanEvmAddresses,
+  parseHardwareWalletExportJson,
+  verifyPqcAttestation,
 } from '@quantum-hygiene/core';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from './components/ui/card';
-import { Button } from './components/ui/button';
-import { Badge } from './components/ui/badge';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from './components/ui/tabs';
-import { Checkbox } from './components/ui/checkbox';
-import { Input, Textarea } from './components/ui/input';
+import { API_BASE, client, getAuthToken, setAuthToken } from './client';
+import { OneClickSweep } from './OneClickSweep';
 
-declare global {
-  interface Window {
-    ethereum?: {
-      request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
-    };
-  }
+type Page = 'home' | 'notify' | 'treasury' | 'sweep' | 'api' | 'about';
+
+function ConfettiBurst() {
+  const colors = ['#34D399', '#38BDF8', '#FACC15', '#F472B6', '#A78BFA'];
+  return (
+    <div aria-hidden="true" className="pointer-events-none relative mx-auto h-0 max-w-xl overflow-visible">
+      {Array.from({ length: 18 }).map((_, i) => (
+        <span
+          key={i}
+          className="confetti-piece absolute inline-block h-2.5 w-2.5 rounded-sm"
+          style={{
+            left: `${5 + i * 5.2}%`,
+            top: '-8px',
+            backgroundColor: colors[i % colors.length],
+            animationDelay: `${(i % 5) * 0.08}s`,
+          }}
+        />
+      ))}
+    </div>
+  );
 }
 
 export default function App() {
-  const [chain, setChain] = useState<Chain>('btc');
+  const [page, setPage] = useState<Page>('home');
 
-  // BTC state
-  const [btcNetwork, setBtcNetwork] = useState<BtcNetwork>('mainnet');
-  const [btcMode, setBtcMode] = useState<'xpub' | 'addresses'>('addresses');
-  const [xpubInput, setXpubInput] = useState('');
-  const [btcAddrsInput, setBtcAddrsInput] = useState('');
-  const [btcFees, setBtcFees] = useState<BtcFeeRates | null>(null);
-
-  // EVM state
-  const [evmNetwork, setEvmNetwork] = useState<EvmNetwork>('ethereum');
-  const [evmAddrsInput, setEvmAddrsInput] = useState('');
-  const [connectedAccount, setConnectedAccount] = useState<string | null>(null);
-  const [evmFees, setEvmFees] = useState<EvmFeeDataGwei | null>(null);
-
-  // Report & Selection state
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  // Primary HIBP Search State
+  const [query, setQuery] = useState('');
+  const [checking, setChecking] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [report, setReport] = useState<ScanReport | null>(null);
-  const [filterTab, setFilterTab] = useState<'all' | 'exposed'>('all');
-  const [selectedAddrs, setSelectedAddrs] = useState<Set<string>>(new Set());
+  const [auditId, setAuditId] = useState<string | null>(null);
+  const [attestation, setAttestation] = useState<PqcAttestation | null>(null);
+  const [showConfetti, setShowConfetti] = useState(false);
 
-  // Sweep state
-  const [destInput, setDestInput] = useState('');
-  const [feeRate, setFeeRate] = useState('15');
-  const [gasPrice, setGasPrice] = useState('20');
-  const [psbtResult, setPsbtResult] = useState<BtcPsbtResult | null>(null);
-  const [evmBatchResult, setEvmBatchResult] = useState<EvmBatchSweepResult | null>(null);
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
-  const [txStatus, setTxStatus] = useState<string | null>(null);
+  // Live Telemetry & SQLite Data
+  const [btcFees, setBtcFees] = useState<BtcFeeRates | null>(null);
+  const [evmFees, setEvmFees] = useState<EvmFeeDataGwei | null>(null);
+  const [stats, setStats] = useState({
+    totalAuditsRun: 0,
+    totalAddressesChecked: 0,
+    totalExposedAddressesFound: 0,
+    totalMigrationsDrafted: 0,
+    activeAlertSubscriptions: 0,
+  });
+  const [wallets, setWallets] = useState<Array<Record<string, unknown>>>([]);
+  const [audits, setAudits] = useState<Array<Record<string, unknown>>>([]);
+  const [apiKeys, setApiKeys] = useState<Array<Record<string, unknown>>>([]);
+
+  // Sub-page form states
+  const [notifyEmail, setNotifyEmail] = useState('');
+  const [notifyAddr, setNotifyAddr] = useState('');
+  const [notifyChain, setNotifyChain] = useState<'btc' | 'evm'>('btc');
+  const [notifyRule, setNotifyRule] = useState<'address_reuse' | 'low_fee_window'>('address_reuse');
+  const [notifyThreshold, setNotifyThreshold] = useState('8');
+  const [flashMessage, setFlashMessage] = useState<string | null>(null);
+  const [devConfirmUrl, setDevConfirmUrl] = useState<string | null>(null);
+  const [subscribing, setSubscribing] = useState(false);
+
+  const [treasuryLabel, setTreasuryLabel] = useState('');
+  const [treasuryInput, setTreasuryInput] = useState('');
+
+  const [keyLabel, setKeyLabel] = useState('');
+  const [newRawKey, setNewRawKey] = useState<string | null>(null);
+  const [offlineCertInput, setOfflineCertInput] = useState('');
+  const [offlineCertValid, setOfflineCertValid] = useState<boolean | null>(null);
+
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginToken, setLoginToken] = useState('');
+  const [loggedIn, setLoggedIn] = useState<boolean>(Boolean(getAuthToken()));
+
+  async function refreshBackend() {
+    try {
+      const [s, w, a, k] = await Promise.all([
+        client.getGlobalStats(),
+        client.listWallets(),
+        client.listAudits(),
+        client.listApiKeys(),
+      ]);
+      setStats(s);
+      setWallets(w.wallets);
+      setAudits(a.audits);
+      setApiKeys(k.keys);
+    } catch {
+      // Ignore transient startup delay
+    }
+  }
 
   useEffect(() => {
-    let cancelled = false;
-    if (chain === 'btc') {
-      fetchLiveBtcFeeRates(btcNetwork)
-        .then((rates) => {
-          if (!cancelled) {
-            setBtcFees(rates);
-            setFeeRate(String(rates.halfHourFee));
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setBtcFees(null);
-        });
-    } else {
-      fetchLiveEvmFeeData(evmNetwork)
-        .then((fees) => {
-          if (!cancelled) {
-            setEvmFees(fees);
-            setGasPrice(String(fees.maxFeePerGasGwei));
-          }
-        })
-        .catch(() => {
-          if (!cancelled) setEvmFees(null);
-        });
+    refreshBackend();
+    fetchLiveBtcFeeRates('mainnet').then(setBtcFees).catch(() => {});
+    fetchLiveEvmFeeData('ethereum').then(setEvmFees).catch(() => {});
+
+    // Handle links coming back from alert emails (?notify=... and ?q=...)
+    const params = new URLSearchParams(window.location.search);
+    const notifyStatus = params.get('notify');
+    const q = params.get('q');
+    if (notifyStatus === 'confirmed') {
+      setFlashMessage("Subscription confirmed. We'll email you only when something changes on-chain.");
+    } else if (notifyStatus === 'unsubscribed') {
+      setFlashMessage('You have been unsubscribed and your watch-only address was removed.');
+    } else if (notifyStatus === 'invalid') {
+      setSearchError('That link is invalid or has expired. Please subscribe again.');
     }
-    return () => {
-      cancelled = true;
-    };
-  }, [chain, btcNetwork, evmNetwork]);
+    if (q) {
+      setQuery(q);
+      executeCheck(q);
+    }
+    if (notifyStatus || q) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  function resetOutputs() {
-    setError(null);
-    setPsbtResult(null);
-    setEvmBatchResult(null);
-    setTxStatus(null);
-  }
-
-  function handleChainSwitch(next: string) {
-    setChain(next as Chain);
+  async function executeCheck(overrideQuery?: string) {
+    const target = (overrideQuery ?? query).trim();
+    if (!target) {
+      setSearchError('Enter a Bitcoin address, xpub/zpub, 0x Ethereum address, or ENS name.');
+      return;
+    }
+    setSearchError(null);
+    setFlashMessage(null);
+    setChecking(true);
+    setShowConfetti(false);
     setReport(null);
-    setSelectedAddrs(new Set());
-    resetOutputs();
+    setAuditId(null);
+    setAttestation(null);
+
+    try {
+      const res = await client.checkExposure(target);
+      setReport(res.report);
+      setAuditId(res.auditId);
+      setAttestation(res.attestation);
+      if (res.report.exposedAddresses === 0) {
+        setShowConfetti(true);
+      }
+      await refreshBackend();
+    } catch (err) {
+      setSearchError((err as Error).message);
+    } finally {
+      setChecking(false);
+    }
   }
 
-  function copyText(key: string, text: string) {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(key);
-    setTimeout(() => setCopiedKey(null), 1600);
+  function handleSearchSubmit(e: FormEvent) {
+    e.preventDefault();
+    executeCheck();
   }
 
-  function downloadFile(filename: string, content: string, mime = 'text/plain') {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  async function handleConnectWallet() {
-    resetOutputs();
+  async function handleConnectBrowserWallet() {
+    setSearchError(null);
     if (!window.ethereum) {
-      setError('No injected EIP-1193 wallet detected in this browser.');
+      setSearchError('No injected Ethereum wallet (MetaMask / Rabby) detected in this browser.');
       return;
     }
     try {
-      const accounts = (await window.ethereum.request({
-        method: 'eth_requestAccounts',
-      })) as string[];
-      if (accounts && accounts.length > 0) {
-        setConnectedAccount(accounts[0]);
-        setEvmAddrsInput((prev) =>
-          prev.trim() ? `${prev.trim()}\n${accounts[0]}` : accounts[0]
-        );
+      const accounts = (await window.ethereum.request({ method: 'eth_requestAccounts' })) as string[];
+      if (accounts?.[0]) {
+        setQuery(accounts[0]);
+        setPage('home');
+        executeCheck(accounts[0]);
       }
     } catch (err) {
-      setError((err as Error).message || 'Wallet connection rejected.');
+      setSearchError((err as Error).message || 'Wallet connection cancelled.');
     }
   }
 
-  async function executeScan(overrideAddrs?: string[]) {
-    resetOutputs();
-    setLoading(true);
+  async function handleSubscribeSubmit(e: FormEvent) {
+    e.preventDefault();
+    setSearchError(null);
+    setFlashMessage(null);
+    setDevConfirmUrl(null);
+    setSubscribing(true);
     try {
-      let res: ScanReport;
-      if (chain === 'btc') {
-        if (btcMode === 'xpub' && !overrideAddrs) {
-          if (!xpubInput.trim()) throw new Error('Enter an xpub, ypub, or zpub key.');
-          res = await scanBtcXpub({ xpub: xpubInput.trim(), gapLimit: 5 });
-        } else {
-          const list =
-            overrideAddrs ??
-            btcAddrsInput
-              .split(/[\n,]+/)
-              .map((s) => s.trim())
-              .filter(Boolean);
-          res = await scanBtcAddresses({ addresses: list, network: btcNetwork });
-        }
-      } else {
-        const list =
-          overrideAddrs ??
-          evmAddrsInput
-            .split(/[\n,]+/)
-            .map((s) => s.trim())
-            .filter(Boolean);
-        res = await scanEvmAddresses({ addresses: list, network: evmNetwork });
-      }
-
-      setReport(res);
-      const exposed = new Set(
-        res.addresses
-          .filter((a) => a.pubkeyExposed && BigInt(a.balanceSmallestUnit) > 0n)
-          .map((a) => a.address)
+      const res = await client.subscribeEmail({
+        email: notifyEmail,
+        chain: notifyChain,
+        address:
+          page === 'notify' ? notifyAddr.trim() || undefined : notifyAddr.trim() || query.trim() || undefined,
+        ruleType: notifyRule,
+        thresholdValue: notifyRule === 'low_fee_window' ? Number(notifyThreshold) : undefined,
+      });
+      setFlashMessage(
+        `Almost done: we sent a confirmation link to ${notifyEmail}. Alerts start once you click it (link valid for 72 hours).`
       );
-      setSelectedAddrs(exposed);
-
-      if (res.suggestedFreshAddresses && res.suggestedFreshAddresses.length > 0) {
-        setDestInput(res.suggestedFreshAddresses[0]);
-      } else {
-        setDestInput('');
-      }
+      setDevConfirmUrl(res.devConfirmUrl ?? null);
+      setNotifyEmail('');
+      setNotifyAddr('');
+      refreshBackend();
     } catch (err) {
-      setError((err as Error).message || 'Live on-chain scan failed.');
+      setSearchError((err as Error).message);
     } finally {
-      setLoading(false);
+      setSubscribing(false);
     }
   }
 
-  function handleLoadPublicPreset() {
-    if (chain === 'btc') {
-      setBtcMode('addresses');
-      setBtcNetwork('mainnet');
-      setBtcAddrsInput(PUBLIC_BTC_PRESET_ADDRESSES.join('\n'));
-      executeScan(PUBLIC_BTC_PRESET_ADDRESSES);
-    } else {
-      setEvmNetwork('ethereum');
-      setEvmAddrsInput(PUBLIC_EVM_PRESET_ADDRESSES.join('\n'));
-      executeScan(PUBLIC_EVM_PRESET_ADDRESSES);
-    }
-  }
-
-  function toggleAddrSelection(address: string) {
-    setSelectedAddrs((prev) => {
-      const next = new Set(prev);
-      if (next.has(address)) next.delete(address);
-      else next.add(address);
-      return next;
-    });
-  }
-
-  function handleBuildSweep() {
-    if (!report) return;
-    resetOutputs();
+  async function handleHardwareFile(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
     try {
-      const chosen = Array.from(selectedAddrs);
-      if (chosen.length === 0) {
-        throw new Error('Select at least one address in the table above to sweep.');
-      }
-      if (report.chain === 'btc') {
-        const dests = destInput
-          .split(/[\n,]+/)
-          .map((s) => s.trim())
-          .filter(Boolean);
-        const res = buildSweepPsbt({
-          report,
-          destinationAddresses: dests,
-          feeRateSatPerVb: Number(feeRate) || 15,
-          selectedAddresses: chosen,
-        });
-        setPsbtResult(res);
-      } else {
-        const res = buildEvmBatchSweep({
-          report,
-          destinationAddress: destInput.trim(),
-          gasPriceGwei: Number(gasPrice) || 20,
-          priorityFeeGwei: evmFees?.maxPriorityFeePerGasGwei ?? 1.5,
-          selectedAddresses: chosen,
-        });
-        setEvmBatchResult(res);
-      }
+      const parsed = parseHardwareWalletExportJson(await file.text());
+      setTreasuryLabel(parsed.label);
+      setTreasuryInput(parsed.xpub);
+      setFlashMessage(`Loaded watch-only ${parsed.sourceWallet} export (${parsed.label}).`);
     } catch (err) {
-      setError((err as Error).message || 'Failed to build sweep transaction.');
+      setSearchError((err as Error).message);
     }
   }
 
-  async function handleSignEvmTx(txIndex: number) {
-    if (!evmBatchResult || !window.ethereum) return;
-    const tx = evmBatchResult.transactions[txIndex];
+  async function handleSaveTreasuryWallet(e: FormEvent) {
+    e.preventDefault();
+    if (!treasuryInput.trim()) return;
+    setSearchError(null);
     try {
-      setTxStatus(`Awaiting signature in wallet for ${tx.from}...`);
-      const hash = (await window.ethereum.request({
-        method: 'eth_sendTransaction',
-        params: [tx.walletRequestParams],
-      })) as string;
-      setTxStatus(`Broadcasted: ${hash}`);
+      const res = await client.addEncryptedWallet(
+        treasuryLabel.trim() || 'Watch-Only Treasury',
+        treasuryInput.trim()
+      );
+      setTreasuryLabel('');
+      setTreasuryInput('');
+      setFlashMessage(
+        res.usedPqcEnvelope
+          ? 'Saved to SQLite using Hybrid X25519 + NIST FIPS 203 ML-KEM-768 encrypted transport.'
+          : 'Saved to SQLite.'
+      );
+      refreshBackend();
     } catch (err) {
-      setError((err as Error).message || 'Signature rejected.');
-      setTxStatus(null);
+      setSearchError((err as Error).message);
     }
   }
 
-  const visibleAddresses = useMemo(() => {
-    if (!report) return [];
-    return filterTab === 'exposed'
-      ? report.addresses.filter((a) => a.pubkeyExposed)
-      : report.addresses;
-  }, [report, filterTab]);
-
-  const scoreBarColor =
-    !report || report.quantumExposureScore === 0
-      ? 'bg-emerald-500'
-      : report.quantumExposureScore <= 35
-      ? 'bg-sky-400'
-      : report.quantumExposureScore <= 60
-      ? 'bg-amber-500'
-      : 'bg-red-500';
-
-  const scoreTextColor =
-    !report || report.quantumExposureScore === 0
-      ? 'text-emerald-400'
-      : report.quantumExposureScore <= 35
-      ? 'text-sky-400'
-      : report.quantumExposureScore <= 60
-      ? 'text-amber-400'
-      : 'text-red-400';
-
-  const selectClass =
-    'flex h-9 w-full rounded-md border border-zinc-800 bg-zinc-950 px-3 py-1.5 text-xs text-zinc-100 focus-visible:outline-none focus-visible:border-zinc-500';
+  const navLinks: Array<{ id: Page; label: string }> = [
+    { id: 'home', label: 'Home' },
+    { id: 'notify', label: 'Notify Me' },
+    { id: 'treasury', label: 'xpub & Treasury' },
+    { id: 'sweep', label: 'Sweep Tool' },
+    { id: 'api', label: 'API' },
+    { id: 'about', label: 'Who, What & Why' },
+  ];
 
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-20 h-13 border-b border-zinc-800/90 bg-zinc-950/90 backdrop-blur">
-        <div className="mx-auto flex h-12 max-w-6xl items-center justify-between px-6">
-          <div className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
-            <div className="flex h-6 w-6 items-center justify-center rounded-md bg-zinc-50 text-zinc-950">
-              <Shield className="h-3.5 w-3.5" />
-            </div>
-            <span>Quantum Hygiene</span>
-          </div>
-          <div className="flex items-center gap-5 text-xs text-zinc-400">
-            <span className="tabular-mono">
-              {chain === 'btc'
-                ? btcFees
-                  ? `BTC Fee: ${btcFees.halfHourFee} sat/vB`
-                  : 'BTC Mainnet'
-                : evmFees
-                ? `Gas: ${evmFees.maxFeePerGasGwei} Gwei`
-                : 'EVM RPC'}
+    <div className="min-h-screen flex flex-col bg-[#111A26] text-slate-100">
+      {/* Top HIBP Global Navigation Bar */}
+      <header className="border-b border-slate-800/90 bg-[#0D1520]">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+          <button
+            type="button"
+            onClick={() => setPage('home')}
+            className="flex items-center gap-2 text-left hover:opacity-90"
+          >
+            <span className="tabular-mono text-base font-bold text-[#38BDF8]">';--</span>
+            <span className="text-base font-extrabold tracking-tight text-white">
+              quantum hygiene
             </span>
-            <span className="inline-flex items-center gap-1.5 text-zinc-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              Non-Custodial • Client-Side
-            </span>
-          </div>
+          </button>
+
+          <nav className="flex flex-wrap items-center gap-1 sm:gap-5 text-sm font-medium">
+            {navLinks.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setPage(item.id);
+                  setSearchError(null);
+                  setFlashMessage(null);
+                }}
+                className={`px-2 py-1 transition-colors ${
+                  page === item.id
+                    ? 'text-[#38BDF8] font-semibold'
+                    : 'text-slate-300 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-6 py-8 pb-20">
-        {/* Page Header */}
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight text-zinc-50">
-              Public-Key Exposure &amp; Address Rotation
-            </h1>
-            <p className="mt-1 text-xs text-zinc-400">
-              Audit on-chain ECDSA/Schnorr public-key exposure and construct unsigned PSBTs or EVM batch sweeps.
-            </p>
-          </div>
-          <Tabs value={chain} onValueChange={handleChainSwitch}>
-            <TabsList>
-              <TabsTrigger value="btc">Bitcoin (PSBT)</TabsTrigger>
-              <TabsTrigger value="evm">EVM (Batch)</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-
-        {/* Why Quantum Hygiene Matters */}
-        <div className="mb-5 grid grid-cols-1 gap-4 md:grid-cols-3">
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                01 / The Immediate Risk
-              </div>
-              <div className="mt-1.5 text-sm font-semibold text-zinc-100">
-                Exposed Public Keys on Chain
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                Spending from a Bitcoin address or sending an EVM transaction (<span className="tabular-mono text-zinc-300">nonce &gt; 0</span>) permanently reveals your <span className="tabular-mono text-zinc-300">secp256k1</span> public key—making remaining funds vulnerable to Shor&apos;s algorithm.
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                02 / Defense at Rest
-              </div>
-              <div className="mt-1.5 text-sm font-semibold text-zinc-100">
-                Hashed Addresses Are Safe
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                Unspent <span className="tabular-mono text-zinc-300">P2WPKH</span>/<span className="tabular-mono text-zinc-300">P2PKH</span> outputs and fresh <span className="tabular-mono text-zinc-300">nonce = 0</span> EVM accounts only expose a cryptographic hash on-chain. Rotating exposed funds to fresh addresses restores protection today.
-              </p>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardContent className="p-4">
-              <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                03 / Non-Custodial Sweep
-              </div>
-              <div className="mt-1.5 text-sm font-semibold text-zinc-100">
-                Zero Private Key Exposure
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-zinc-400">
-                Audit any <span className="tabular-mono text-zinc-300">xpub</span>, address list, or wallet locally and export a hardware-wallet-ready <span className="tabular-mono text-zinc-300">BIP174 PSBT</span> or <span className="tabular-mono text-zinc-300">Safe Batch JSON</span> to sign offline.
-              </p>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Scanner Card */}
-        <Card className="mb-5">
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <div className="flex items-center gap-2">
-              <KeyRound className="h-3.5 w-3.5 text-zinc-400" />
-              <CardTitle>
-                {chain === 'btc' ? 'Bitcoin UTXO & Script Scanner' : 'EVM EOA & Nonce Scanner'}
-              </CardTitle>
+      {/* Flash & Error Notifications */}
+      {flashMessage && (
+        <div className="bg-emerald-900/80 border-b border-emerald-500/40 px-5 py-3 text-center text-sm text-emerald-100">
+          {flashMessage}
+          {devConfirmUrl && (
+            <div className="mt-1 text-xs text-emerald-200/90">
+              Dev mode (no RESEND_API_KEY set), so the email was printed to the server log.{' '}
+              <a href={devConfirmUrl} className="font-semibold underline">
+                Open the confirmation link
+              </a>
             </div>
-            <Button variant="ghost" size="sm" onClick={handleLoadPublicPreset}>
-              Scan Public Mainnet Example
-              <ArrowRight className="h-3 w-3" />
-            </Button>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {chain === 'btc' ? (
-              <>
-                <div className="grid max-w-md grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                      Network
-                    </label>
-                    <select
-                      className={selectClass}
-                      value={btcNetwork}
-                      onChange={(e) => setBtcNetwork(e.target.value as BtcNetwork)}
-                    >
-                      <option value="mainnet">Mainnet</option>
-                      <option value="testnet">Testnet</option>
-                    </select>
+          )}
+        </div>
+      )}
+      {page !== 'home' && searchError && (
+        <div className="bg-red-950/80 border-b border-red-500/40 px-5 py-3 text-center text-sm text-red-200">
+          {searchError}
+        </div>
+      )}
+
+      {/* ==================== PAGE 1: HOME (HIBP SEARCH + VERDICT BAND + INCIDENTS) ==================== */}
+      {page === 'home' && (
+        <main className="flex-1">
+          {/* Iconic Centered HIBP Hero Stage */}
+          <section className="hibp-stage px-5 pt-14 pb-16 text-center">
+            <div className="mx-auto max-w-3xl">
+              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
+                <span className="tabular-mono text-[#38BDF8] font-bold mr-2">';--</span>
+                quantum hygiene
+              </h1>
+              <p className="mt-4 text-base sm:text-lg text-slate-300 font-normal">
+                Check if your Bitcoin or Ethereum address has an exposed public key on-chain
+              </p>
+
+              {/* Giant Fused Input + "exposed?" Button */}
+              <form
+                onSubmit={handleSearchSubmit}
+                className="mx-auto mt-8 flex max-w-2xl overflow-hidden rounded-md shadow-2xl ring-1 ring-white/15"
+              >
+                <input
+                  type="text"
+                  aria-label="Bitcoin address, xpub, Ethereum address, or ENS name"
+                  placeholder="Bitcoin address, xpub, 0x Ethereum address, or vitalik.eth"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="h-14 sm:h-16 flex-1 bg-white px-5 text-base sm:text-lg text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={checking}
+                  className="h-14 sm:h-16 bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 px-6 sm:px-9 text-lg sm:text-xl font-bold text-white transition-colors whitespace-nowrap"
+                >
+                  {checking ? 'checking...' : 'exposed?'}
+                </button>
+              </form>
+
+              {/* Subtle Quick-Test Links underneath Search Bar */}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs sm:text-sm text-slate-400">
+                <span>Try a live check:</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const addr = PUBLIC_BTC_PRESET_ADDRESSES[1];
+                    setQuery(addr);
+                    executeCheck(addr);
+                  }}
+                  className="text-[#38BDF8] hover:underline"
+                >
+                  Exposed BTC (4.00 BTC)
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const safeContract = '0x00000000219ab540356cBB839Cbe05303d7705Fa';
+                    setQuery(safeContract);
+                    executeCheck(safeContract);
+                  }}
+                  className="text-[#38BDF8] hover:underline"
+                >
+                  Safe Contract (Eth2 Deposit)
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuery('vitalik.eth');
+                    executeCheck('vitalik.eth');
+                  }}
+                  className="text-[#38BDF8] hover:underline"
+                >
+                  vitalik.eth
+                </button>
+                <span>·</span>
+                <button
+                  type="button"
+                  onClick={handleConnectBrowserWallet}
+                  className="text-[#38BDF8] hover:underline"
+                >
+                  Connect Browser Wallet
+                </button>
+              </div>
+
+              {searchError && (
+                <div className="mx-auto mt-5 max-w-xl rounded bg-red-950/80 border border-red-500/40 px-4 py-3 text-sm text-red-200">
+                  {searchError}
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* FULL-BLEED EDGE-TO-EDGE HIBP VERDICT BAND */}
+          {report && (
+            <>
+              {report.exposedAddresses > 0 ? (
+                <section className="hibp-verdict-exposed w-full border-y border-red-400/30 px-5 py-10 text-center">
+                  <div className="mx-auto max-w-4xl">
+                    <h2 className="text-3xl sm:text-4xl font-extrabold text-white">
+                      Oh no — exposed!
+                    </h2>
+                    <p className="mx-auto mt-3 max-w-2xl text-base sm:text-lg text-red-100">
+                      Public key exposed on-chain across{' '}
+                      <strong>
+                        {report.exposedAddresses} of {report.totalAddresses}
+                      </strong>{' '}
+                      scanned address(es) — putting{' '}
+                      <strong className="underline">{report.exposedBalanceFormatted}</strong> (
+                      {report.exposedPercentage}%) at risk of quantum key recovery. Hygiene Grade:{' '}
+                      <strong>
+                        {report.hygieneGrade} ({report.quantumExposureScore}/100)
+                      </strong>
+                      .
+                    </p>
+
+                    {/* Inline 1-Click Non-Custodial Sweep right inside the verdict */}
+                    <OneClickSweep
+                      report={report}
+                      auditId={auditId}
+                      btcFees={btcFees}
+                      evmFees={evmFees}
+                      onSaved={refreshBackend}
+                      onRecheck={() => executeCheck()}
+                    />
                   </div>
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                      Source
-                    </label>
-                    <select
-                      className={selectClass}
-                      value={btcMode}
-                      onChange={(e) => setBtcMode(e.target.value as 'xpub' | 'addresses')}
+                </section>
+              ) : (
+                <section className="hibp-verdict-safe w-full border-y border-emerald-400/30 px-5 py-10 text-center overflow-hidden">
+                  {showConfetti && <ConfettiBurst />}
+                  <div className="mx-auto max-w-3xl">
+                    <h2 className="text-3xl sm:text-4xl font-extrabold text-white">
+                      Good news — no exposure found!
+                    </h2>
+                    <p className="mx-auto mt-3 max-w-2xl text-base sm:text-lg text-emerald-50">
+                      No exposed public keys holding funds were found across{' '}
+                      <strong>{report.totalAddresses}</strong> scanned address(es) (
+                      {report.totalBalanceFormatted}). Only cryptographic hashes exist on-chain (
+                      <strong>Grade {report.hygieneGrade} · 0/100 Exposure</strong>).
+                    </p>
+
+                    <form
+                      onSubmit={handleSubscribeSubmit}
+                      className="mx-auto mt-6 flex max-w-lg overflow-hidden rounded-md shadow-lg"
                     >
-                      <option value="addresses">Address List</option>
-                      <option value="xpub">Extended Pubkey (xpub/zpub)</option>
-                    </select>
+                      <input
+                        type="email"
+                        required
+                        placeholder="Enter email to get alerted if this address ever becomes exposed"
+                        value={notifyEmail}
+                        onChange={(e) => setNotifyEmail(e.target.value)}
+                        className="h-11 flex-1 bg-white px-4 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        className="h-11 bg-[#0F172A] hover:bg-slate-900 px-5 text-sm font-bold text-white"
+                      >
+                        Notify me
+                      </button>
+                    </form>
                   </div>
+                </section>
+              )}
+
+              {/* HIBP-Style Factual Address Exposure Breakdown List */}
+              <section className="mx-auto max-w-4xl px-5 py-12">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
+                  <h3 className="text-xl font-bold text-white">
+                    On-chain public key breakdown ({report.addresses.length})
+                  </h3>
+                  {attestation && auditId && (
+                    <a
+                      href={`${API_BASE}/v1/attestations/${auditId}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-xs tabular-mono text-[#38BDF8] hover:underline"
+                    >
+                      ✓ NIST FIPS 204 ML-DSA-65 Signed Certificate ({auditId})
+                    </a>
+                  )}
                 </div>
 
-                {btcMode === 'xpub' ? (
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                      Extended Public Key
-                    </label>
-                    <Input
-                      className="tabular-mono"
-                      placeholder="zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs"
-                      value={xpubInput}
-                      onChange={(e) => setXpubInput(e.target.value)}
-                    />
-                  </div>
-                ) : (
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                      Bitcoin Addresses (comma or newline separated)
-                    </label>
-                    <Textarea
-                      className="tabular-mono"
-                      rows={3}
-                      placeholder="1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa&#10;bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"
-                      value={btcAddrsInput}
-                      onChange={(e) => setBtcAddrsInput(e.target.value)}
-                    />
-                  </div>
-                )}
-              </>
+                <div className="divide-y divide-slate-800/80">
+                  {report.addresses.map((a) => (
+                    <article key={a.address} className="py-7 flex flex-col sm:flex-row gap-5">
+                      {/* Left 80px Script Emblem (HIBP Breach Logo Style) */}
+                      <div
+                        className={`h-20 w-24 shrink-0 rounded-lg border flex flex-col items-center justify-center ${
+                          a.pubkeyExposed
+                            ? 'border-red-500/40 bg-red-950/40 text-red-300'
+                            : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
+                        }`}
+                      >
+                        <span className="text-xs uppercase font-bold tracking-wider opacity-75">
+                          {a.chain}
+                        </span>
+                        <span className="mt-0.5 tabular-mono text-sm font-extrabold text-white">
+                          {a.scriptOrAccountType.slice(0, 8)}
+                        </span>
+                      </div>
+
+                      {/* Right Prose Explanation */}
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h4 className="tabular-mono text-base font-bold text-white break-all">
+                            {a.address}
+                          </h4>
+                          <span
+                            className={`rounded px-2.5 py-0.5 text-xs font-bold uppercase ${
+                              a.pubkeyExposed
+                                ? 'bg-red-500/20 text-red-300 border border-red-500/30'
+                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                            }`}
+                          >
+                            {a.pubkeyExposed ? `${a.riskLevel} exposure` : 'safe at rest'}
+                          </span>
+                        </div>
+
+                        <p className="text-sm leading-relaxed text-slate-300">{a.explanation}</p>
+
+                        <p className="text-xs text-slate-400">
+                          <strong className="text-slate-200">On-chain facts:</strong> Balance{' '}
+                          <span className="tabular-mono text-white">{a.balanceFormatted}</span> ·
+                          Outgoing spends / nonce:{' '}
+                          <span className="tabular-mono text-white">{a.outgoingTxCount}</span> ·
+                          Public key state:{' '}
+                          <span className="text-white">
+                            {a.pubkeyExposed ? 'Broadcast in cleartext on-chain' : 'Protected behind hash'}
+                          </span>
+                          {a.erc20Balances && a.erc20Balances.length > 0 && (
+                            <>
+                              {' '}· ERC-20 tokens:{' '}
+                              <span className="text-amber-300">
+                                {a.erc20Balances.map((t) => t.balanceFormatted).join(', ')}
+                              </span>
+                            </>
+                          )}
+                        </p>
+
+                        {a.safeOwners && a.safeOwners.length > 0 && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const list = a.safeOwners!.join(', ');
+                                setQuery(list);
+                                executeCheck(list);
+                              }}
+                              className="text-xs font-semibold text-[#38BDF8] hover:underline"
+                            >
+                              Safe Multisig detected ({a.safeOwners.length} signer EOAs) — Click to audit all signer public keys →
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+
+          {/* HIBP-Style Full-Width 4 Big Numbers Strip */}
+          <section className="border-y border-slate-800 bg-[#0D1520] px-5 py-10">
+            <div className="mx-auto grid max-w-5xl grid-cols-2 md:grid-cols-4 gap-8 text-center">
+              <div>
+                <div className="text-3xl sm:text-4xl font-extrabold text-white tabular-mono">
+                  ~33%
+                </div>
+                <div className="mt-1 text-xs sm:text-sm text-slate-400">
+                  of all BTC in exposed addresses
+                </div>
+              </div>
+              <div>
+                <div className="text-3xl sm:text-4xl font-extrabold text-white tabular-mono">
+                  {stats.totalAddressesChecked.toLocaleString()}
+                </div>
+                <div className="mt-1 text-xs sm:text-sm text-slate-400">
+                  addresses audited on this host
+                </div>
+              </div>
+              <div>
+                <div className="text-3xl sm:text-4xl font-extrabold text-[#38BDF8] tabular-mono">
+                  {btcFees ? `${btcFees.halfHourFee} sat/vB` : 'Live'}
+                </div>
+                <div className="mt-1 text-xs sm:text-sm text-slate-400">
+                  current Bitcoin sweep fee
+                </div>
+              </div>
+              <div>
+                <div className="text-3xl sm:text-4xl font-extrabold text-white tabular-mono">
+                  FIPS 204
+                </div>
+                <div className="mt-1 text-xs sm:text-sm text-slate-400">
+                  ML-DSA-65 signed certificates
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Clean 3-Column Editorial "Why This Matters" */}
+          <section className="mx-auto max-w-5xl px-5 py-14">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+              <div className="space-y-2">
+                <h3 className="text-lg font-bold text-white">Why exposed public keys matter</h3>
+                <p className="text-sm leading-relaxed text-slate-400">
+                  Quantum computers running Shor&apos;s algorithm attack exposed{' '}
+                  <code className="text-slate-200">secp256k1</code> public keys—not SHA-256 or Keccak-256 hashes. Spending once from a Bitcoin address or sending one Ethereum transaction (<code className="text-slate-200">nonce &gt; 0</code>) permanently publishes your public key on-chain.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg font-bold text-white">How address rotation protects you</h3>
+                <p className="text-sm leading-relaxed text-slate-400">
+                  Fresh, unspent Bitcoin <code className="text-slate-200">P2WPKH</code> addresses and unused <code className="text-slate-200">nonce = 0</code> Ethereum accounts keep your public key hidden behind a cryptographic hash. Sweeping exposed funds into a fresh single-use address restores protection immediately.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg font-bold text-white">Zero private keys, ever</h3>
+                <p className="text-sm leading-relaxed text-slate-400">
+                  Quantum Hygiene never asks for seed phrases or private keys. Unsigned{' '}
+                  <code className="text-slate-200">BIP174 PSBTs</code> and EVM sweeps are constructed 100% locally in your browser for offline signing on Coldcard, Ledger, Sparrow, or MetaMask.
+                </p>
+              </div>
+            </div>
+          </section>
+        </main>
+      )}
+
+      {/* ==================== PAGE 2: NOTIFY ME (WATCHTOWER) ==================== */}
+      {page === 'notify' && (
+        <main className="mx-auto w-full max-w-2xl flex-1 px-5 py-14">
+          <h1 className="text-3xl font-extrabold text-white">Notify Me</h1>
+          <p className="mt-2 text-base text-slate-300">
+            Get an email when an address you watch exposes its public key, when someone sends new funds to an
+            address that is already exposed, or when network fees drop low enough to sweep cheaply.
+          </p>
+
+          <form onSubmit={handleSubscribeSubmit} className="mt-8 space-y-4 rounded-lg border border-slate-800 bg-[#142235] p-6">
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                What should we alert you about?
+              </label>
+              <select
+                value={notifyRule}
+                onChange={(e) => setNotifyRule(e.target.value as 'address_reuse' | 'low_fee_window')}
+                className="mt-1.5 h-11 w-full rounded bg-[#0C1522] border border-slate-700 px-3 text-sm text-white"
+              >
+                <option value="address_reuse">Public-key exposure &amp; deposits to exposed addresses</option>
+                <option value="low_fee_window">Low-fee sweep window</option>
+              </select>
+            </div>
+
+            {notifyRule === 'address_reuse' ? (
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                  Address or xpub to watch
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="bc1q... / zpub... / 0x... / name.eth"
+                  value={notifyAddr}
+                  onChange={(e) => setNotifyAddr(e.target.value)}
+                  className="mt-1.5 h-11 w-full rounded bg-[#0C1522] border border-slate-700 px-3.5 text-sm tabular-mono text-white focus:outline-none"
+                />
+                <p className="mt-1 text-xs text-slate-500">
+                  Watch-only. The chain is detected automatically. Never paste a seed phrase or private key.
+                </p>
+              </div>
             ) : (
-              <>
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="w-52 space-y-1.5">
-                    <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                      Network
-                    </label>
-                    <select
-                      className={selectClass}
-                      value={evmNetwork}
-                      onChange={(e) => setEvmNetwork(e.target.value as EvmNetwork)}
-                    >
-                      <option value="ethereum">Ethereum Mainnet</option>
-                      <option value="arbitrum">Arbitrum One</option>
-                      <option value="optimism">OP Mainnet</option>
-                      <option value="base">Base</option>
-                      <option value="polygon">Polygon PoS</option>
-                      <option value="sepolia">Sepolia Testnet</option>
-                    </select>
-                  </div>
-                  <Button variant="secondary" onClick={handleConnectWallet}>
-                    <Wallet className="h-3.5 w-3.5" />
-                    {connectedAccount
-                      ? `${connectedAccount.slice(0, 6)}...${connectedAccount.slice(-4)}`
-                      : 'Connect Browser Wallet'}
-                  </Button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">Chain</label>
+                  <select
+                    value={notifyChain}
+                    onChange={(e) => setNotifyChain(e.target.value as 'btc' | 'evm')}
+                    className="mt-1.5 h-11 w-full rounded bg-[#0C1522] border border-slate-700 px-3 text-sm text-white"
+                  >
+                    <option value="btc">Bitcoin</option>
+                    <option value="evm">Ethereum</option>
+                  </select>
                 </div>
-
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                    EVM Addresses (comma or newline separated)
+                <div>
+                  <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
+                    Alert at or below ({notifyChain === 'btc' ? 'sat/vB' : 'Gwei'})
                   </label>
-                  <Textarea
-                    className="tabular-mono"
-                    rows={3}
-                    placeholder="0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"
-                    value={evmAddrsInput}
-                    onChange={(e) => setEvmAddrsInput(e.target.value)}
+                  <input
+                    type="number"
+                    min="0.1"
+                    step="0.1"
+                    required
+                    value={notifyThreshold}
+                    onChange={(e) => setNotifyThreshold(e.target.value)}
+                    className="mt-1.5 h-11 w-full rounded bg-[#0C1522] border border-slate-700 px-3 text-sm tabular-mono text-white"
                   />
+                  <p className="mt-1 text-xs text-slate-500">
+                    Now: {notifyChain === 'btc'
+                      ? btcFees ? `${btcFees.halfHourFee} sat/vB` : '...'
+                      : evmFees ? `${evmFees.maxFeePerGasGwei} Gwei` : '...'}
+                  </p>
                 </div>
-              </>
+              </div>
             )}
 
-            <Button onClick={() => executeScan()} disabled={loading}>
-              {loading && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
-              {loading ? 'Querying Chain State...' : 'Run Exposure Audit'}
-            </Button>
-          </CardContent>
-        </Card>
+            <div>
+              <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">Email address</label>
+              <input
+                type="email"
+                required
+                placeholder="you@example.com"
+                value={notifyEmail}
+                onChange={(e) => setNotifyEmail(e.target.value)}
+                className="mt-1.5 h-11 w-full rounded bg-white px-3.5 text-sm text-slate-900 focus:outline-none"
+              />
+            </div>
 
-        {error && (
-          <div className="mb-5 flex items-start gap-2.5 rounded-lg border border-red-500/35 bg-red-500/10 px-4 py-3 text-xs text-red-300">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{error}</span>
+            <button
+              type="submit"
+              disabled={subscribing}
+              className="w-full h-12 rounded bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 font-bold text-white"
+            >
+              {subscribing ? 'sending confirmation...' : 'notify me'}
+            </button>
+          </form>
+
+          <section className="mt-10 space-y-4 text-sm leading-relaxed text-slate-300">
+            <h2 className="text-lg font-bold text-white">How it works</h2>
+            <ol className="list-decimal space-y-2 pl-5">
+              <li>
+                <strong className="text-white">Confirm your email.</strong> We send a one-time link. Nothing is watched
+                until you click it, so nobody can sign up an inbox that isn't theirs.
+              </li>
+              <li>
+                <strong className="text-white">We record a baseline.</strong> On confirmation we scan your address or
+                xpub once and store its balance, deposit count, and whether its public key is exposed.
+              </li>
+              <li>
+                <strong className="text-white">We re-check every 30 minutes.</strong> You get an email only when
+                something changes: a public key gets exposed while funds remain, new funds land on an exposed address,
+                or fees cross below your target (at most once per 24 hours).
+              </li>
+              <li>
+                <strong className="text-white">One-click unsubscribe.</strong> Every email has an unsubscribe link that
+                deletes the subscription and the watch-only address.
+              </li>
+            </ol>
+          </section>
+        </main>
+      )}
+
+      {/* ==================== PAGE 3: XPUB & TREASURY (DOMAIN SEARCH EQUIVALENT) ==================== */}
+      {page === 'treasury' && (
+        <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-3xl font-extrabold text-white">xpub &amp; Treasury Monitor</h1>
+              <p className="mt-1 text-sm text-slate-300">
+                Audit entire HD wallets (<code className="text-white">xpub/ypub/zpub</code>), Output Descriptors, Coldcard/Sparrow exports, or Safe multisigs. Sealed in transit with{' '}
+                <strong className="text-[#38BDF8]">Hybrid X25519 + NIST FIPS 203 ML-KEM-768</strong>.
+              </p>
+            </div>
+            <label className="cursor-pointer rounded border border-slate-700 bg-[#142235] hover:bg-slate-800 px-4 py-2 text-xs font-semibold text-white">
+              Import Coldcard / Sparrow JSON
+              <input type="file" accept=".json" className="hidden" onChange={handleHardwareFile} />
+            </label>
           </div>
-        )}
 
-        {report && (
-          <>
-            {/* 4-Column Telemetry Cards */}
-            <div className="mb-5 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <Card>
-                <CardContent className="p-4">
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                    Exposure Score
-                  </div>
-                  <div className={`mt-1.5 flex items-baseline gap-2 text-2xl font-semibold tabular-mono ${scoreTextColor}`}>
-                    {report.quantumExposureScore}/100
-                    <span className="text-xs font-medium text-zinc-400">
-                      Grade {report.hygieneGrade}
-                    </span>
-                  </div>
-                  <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-zinc-800">
-                    <div
-                      className={`h-full transition-all duration-300 ${scoreBarColor}`}
-                      style={{ width: `${report.quantumExposureScore}%` }}
-                    />
-                  </div>
-                </CardContent>
-              </Card>
+          <form onSubmit={handleSaveTreasuryWallet} className="mt-6 space-y-3 rounded-lg border border-slate-800 bg-[#142235] p-5">
+            <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+              <input
+                type="text"
+                placeholder="Vault Label (e.g. Coldcard Treasury)"
+                value={treasuryLabel}
+                onChange={(e) => setTreasuryLabel(e.target.value)}
+                className="sm:col-span-4 h-11 rounded bg-[#0C1522] border border-slate-700 px-3.5 text-sm text-white"
+              />
+              <input
+                type="text"
+                required
+                placeholder="zpub6r... / wpkh([xfp/84'/0'/0']xpub...) / 0xSafeAddress"
+                value={treasuryInput}
+                onChange={(e) => setTreasuryInput(e.target.value)}
+                className="sm:col-span-8 h-11 rounded bg-[#0C1522] border border-slate-700 px-3.5 text-sm tabular-mono text-white"
+              />
+            </div>
+            <button
+              type="submit"
+              className="h-11 rounded bg-[#2B8CBE] hover:bg-[#2377A3] px-6 text-sm font-bold text-white"
+            >
+              Seal with ML-KEM-768 &amp; Save to Watchlist
+            </button>
+          </form>
 
-              <Card>
-                <CardContent className="p-4">
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                    Value at Risk
-                  </div>
+          <div className="mt-8 space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">
+              Monitored Watch-Only Wallets ({wallets.length})
+            </h2>
+            {wallets.length === 0 ? (
+              <p className="text-sm text-slate-500">No watch-only wallets saved yet.</p>
+            ) : (
+              wallets.map((w) => {
+                const target =
+                  (w.xpub_or_descriptor as string) ||
+                  (w.addresses_json ? (JSON.parse(w.addresses_json as string) as string[]).join(', ') : '');
+                return (
                   <div
-                    className={`mt-1.5 text-xl font-semibold tabular-mono ${
-                      report.exposedAddresses > 0 ? 'text-red-400' : 'text-emerald-400'
-                    }`}
+                    key={w.id as string}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-800 bg-[#142235] p-4"
                   >
-                    {report.exposedBalanceFormatted}
+                    <div className="min-w-0">
+                      <div className="font-bold text-white">
+                        {w.label as string}{' '}
+                        <span className="ml-2 rounded bg-slate-800 px-2 py-0.5 text-xs font-normal uppercase text-slate-300">
+                          {w.chain as string} · {w.network as string}
+                        </span>
+                      </div>
+                      <div className="mt-1 truncate max-w-lg tabular-mono text-xs text-slate-400">
+                        {target}
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuery(target);
+                          setPage('home');
+                          executeCheck(target);
+                        }}
+                        className="rounded bg-[#2B8CBE] hover:bg-[#2377A3] px-3.5 py-1.5 text-xs font-bold text-white"
+                      >
+                        Check Now
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await client.removeWallet(w.id as string);
+                          refreshBackend();
+                        }}
+                        className="rounded border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                  <div className="mt-1 text-xs text-zinc-400 tabular-mono">
-                    {report.exposedPercentage}% of total
-                  </div>
-                </CardContent>
-              </Card>
+                );
+              })
+            )}
+          </div>
+        </main>
+      )}
 
-              <Card>
-                <CardContent className="p-4">
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                    Total Scanned
-                  </div>
-                  <div className="mt-1.5 text-xl font-semibold tabular-mono text-zinc-100">
-                    {report.totalBalanceFormatted}
-                  </div>
-                  <div className="mt-1 text-xs capitalize text-zinc-400">{report.network}</div>
-                </CardContent>
-              </Card>
+      {/* ==================== PAGE 4: SWEEP TOOL ==================== */}
+      {page === 'sweep' && (
+        <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14">
+          <h1 className="text-3xl font-extrabold text-white">Non-Custodial Address Sweep Tool</h1>
+          <p className="mt-2 text-sm text-slate-300">
+            Generate an unsigned <strong className="text-white">BIP174 PSBT</strong> (with{' '}
+            <code>nonWitnessUtxo</code>, <code>bip32Derivation</code>, and BIP125 RBF) or{' '}
+            <strong className="text-white">EVM Batch Sweep</strong> right in your browser.
+          </p>
 
-              <Card>
-                <CardContent className="p-4">
-                  <div className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                    Address Hygiene
-                  </div>
-                  <div className="mt-1.5 text-xl font-semibold tabular-mono text-zinc-100">
-                    {report.exposedAddresses} exposed / {report.safeAddresses} safe
-                  </div>
-                  <div className="mt-1 text-xs text-zinc-400">
-                    {report.totalAddresses} total audited
-                  </div>
-                </CardContent>
-              </Card>
+          {!report ? (
+            <div className="mt-8 rounded-lg border border-slate-800 bg-[#142235] p-8 text-center">
+              <p className="text-sm text-slate-300">
+                Check an address or <code className="text-white">xpub</code> first so we can locate your exposed UTXOs or EOAs.
+              </p>
+              <button
+                type="button"
+                onClick={() => setPage('home')}
+                className="mt-4 rounded bg-[#2B8CBE] px-6 py-2.5 text-sm font-bold text-white"
+              >
+                Check an Address First
+              </button>
+            </div>
+          ) : report.exposedAddresses === 0 ? (
+            <div className="mt-8 rounded-lg border border-emerald-500/30 bg-emerald-950/30 p-6 text-sm text-emerald-200">
+              Your currently checked wallet ({report.totalBalanceFormatted}) has <strong>0 exposed public keys</strong>—no sweep is required!
+            </div>
+          ) : (
+            <OneClickSweep
+              report={report}
+              auditId={auditId}
+              btcFees={btcFees}
+              evmFees={evmFees}
+              onSaved={refreshBackend}
+              onRecheck={() => executeCheck()}
+            />
+          )}
+        </main>
+      )}
+
+      {/* ==================== PAGE 5: API & PQC ATTESTATIONS ==================== */}
+      {page === 'api' && (
+        <main className="mx-auto w-full max-w-4xl flex-1 px-5 py-14 space-y-10">
+          <div>
+            <h1 className="text-3xl font-extrabold text-white">Developer API &amp; ML-DSA-65 Attestations</h1>
+            <p className="mt-2 text-sm text-slate-300">
+              Query Quantum Hygiene programmatically from wallets, exchanges, and custody withdrawal pipelines—and verify{' '}
+              <strong className="text-white">NIST FIPS 204 ML-DSA-65</strong> audit certificates offline.
+            </p>
+          </div>
+
+          {/* API Key Generator */}
+          <section className="rounded-lg border border-slate-800 bg-[#142235] p-6 space-y-4">
+            <h2 className="text-lg font-bold text-white">API Keys</h2>
+            <div className="flex flex-wrap gap-3">
+              <input
+                type="text"
+                placeholder="Application name (e.g. Exchange Withdrawal Check)"
+                value={keyLabel}
+                onChange={(e) => setKeyLabel(e.target.value)}
+                className="h-10 flex-1 min-w-[220px] rounded bg-[#0C1522] border border-slate-700 px-3.5 text-sm text-white"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const created = await client.createApiKey(keyLabel.trim() || 'API Key');
+                  setNewRawKey(created.rawKey);
+                  setKeyLabel('');
+                  refreshBackend();
+                }}
+                className="h-10 rounded bg-[#2B8CBE] hover:bg-[#2377A3] px-5 text-sm font-bold text-white"
+              >
+                Create API Key
+              </button>
             </div>
 
-            {/* Audited Addresses Card */}
-            <Card className="mb-5">
-              <CardHeader className="flex-row items-center justify-between space-y-0">
-                <div>
-                  <CardTitle>Audited Addresses</CardTitle>
-                  <CardDescription className="mt-1">{report.summary}</CardDescription>
+            {newRawKey && (
+              <div className="rounded border border-sky-500/40 bg-[#0B131E] p-4 space-y-2">
+                <div className="text-xs font-bold text-[#38BDF8]">
+                  Copy your key now (only its SHA3-256 hash is stored in SQLite):
                 </div>
-                <Tabs value={filterTab} onValueChange={(v) => setFilterTab(v as 'all' | 'exposed')}>
-                  <TabsList>
-                    <TabsTrigger value="all">All ({report.addresses.length})</TabsTrigger>
-                    <TabsTrigger value="exposed">Exposed ({report.exposedAddresses})</TabsTrigger>
-                  </TabsList>
-                </Tabs>
-              </CardHeader>
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-zinc-800/80 text-[11px] uppercase tracking-wider text-zinc-500">
-                      <th className="w-10 px-4 py-2.5 font-medium">Sweep</th>
-                      <th className="px-4 py-2.5 font-medium">Address</th>
-                      <th className="px-4 py-2.5 font-medium">Type</th>
-                      <th className="px-4 py-2.5 font-medium">Outgoing / Nonce</th>
-                      <th className="px-4 py-2.5 font-medium">Pubkey</th>
-                      <th className="px-4 py-2.5 font-medium">Balance</th>
-                      <th className="px-4 py-2.5 font-medium">Risk</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-800/70">
-                    {visibleAddresses.map((a) => {
-                      const canSweep =
-                        BigInt(a.balanceSmallestUnit) > 0n &&
-                        a.scriptOrAccountType !== 'Smart Contract';
-                      return (
-                        <tr key={a.address} className="hover:bg-zinc-900/40">
-                          <td className="px-4 py-3">
-                            <Checkbox
-                              disabled={!canSweep}
-                              checked={selectedAddrs.has(a.address)}
-                              onCheckedChange={() => toggleAddrSelection(a.address)}
-                            />
-                          </td>
-                          <td className="px-4 py-3">
-                            <div className="tabular-mono font-medium text-zinc-100">
-                              {a.address}
-                            </div>
-                            <div className="mt-0.5 text-[11.5px] text-zinc-400">
-                              {a.explanation}
-                            </div>
-                          </td>
-                          <td className="px-4 py-3 tabular-mono text-zinc-300">
-                            {a.scriptOrAccountType}
-                          </td>
-                          <td className="px-4 py-3 tabular-mono text-zinc-300">
-                            {a.outgoingTxCount}
-                          </td>
-                          <td className="px-4 py-3 tabular-mono font-medium">
-                            <span className={a.pubkeyExposed ? 'text-red-400' : 'text-emerald-400'}>
-                              {a.pubkeyExposed ? 'EXPOSED' : 'HASHED'}
-                            </span>
-                          </td>
-                          <td className="px-4 py-3 tabular-mono font-semibold text-zinc-100">
-                            {a.balanceFormatted}
-                          </td>
-                          <td className="px-4 py-3">
-                            <Badge variant={a.riskLevel}>{a.riskLevel}</Badge>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <div className="tabular-mono text-sm text-white break-all">{newRawKey}</div>
+                <pre className="overflow-x-auto rounded bg-slate-950 p-3 text-xs tabular-mono text-slate-300">
+                  {`curl -H "x-api-key: ${newRawKey}" http://localhost:8787/v1/exposure/btc/bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh`}
+                </pre>
               </div>
-            </Card>
+            )}
 
-            {/* Rotation & Payload Workspace */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-              <Card className="lg:col-span-5">
-                <CardHeader>
-                  <div className="flex items-center gap-2">
-                    <Lock className="h-3.5 w-3.5 text-zinc-400" />
-                    <CardTitle>Rotation Parameters</CardTitle>
-                  </div>
-                  <CardDescription>
-                    Sweep selected exposed funds into fresh, single-use addresses.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                      Fresh Destination Address{report.chain === 'btc' ? '(es)' : ''}
-                    </label>
-                    <Input
-                      className="tabular-mono"
-                      placeholder={
-                        report.chain === 'btc'
-                          ? 'bc1q... (unspent single-use address)'
-                          : '0x... (fresh nonce-0 address)'
-                      }
-                      value={destInput}
-                      onChange={(e) => setDestInput(e.target.value)}
-                    />
-                  </div>
-
-                  {report.chain === 'btc' ? (
-                    <div className="space-y-2">
-                      <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                        Fee Rate (sat/vB)
-                      </label>
-                      {btcFees && (
-                        <div className="grid grid-cols-3 gap-2">
-                          {[
-                            { label: 'Economy', val: btcFees.hourFee },
-                            { label: 'Standard', val: btcFees.halfHourFee },
-                            { label: 'Priority', val: btcFees.fastestFee },
-                          ].map((tier) => (
-                            <button
-                              key={tier.label}
-                              type="button"
-                              onClick={() => setFeeRate(String(tier.val))}
-                              className={`rounded-md border px-2.5 py-2 text-left transition-colors ${
-                                feeRate === String(tier.val)
-                                  ? 'border-zinc-200 bg-zinc-900'
-                                  : 'border-zinc-800 bg-zinc-950 hover:border-zinc-700'
-                              }`}
-                            >
-                              <div className="text-[10px] text-zinc-400">{tier.label}</div>
-                              <div className="tabular-mono text-xs font-semibold text-zinc-100">
-                                {tier.val}
-                              </div>
-                            </button>
-                          ))}
-                        </div>
+            {apiKeys.length > 0 && (
+              <div className="divide-y divide-slate-800 text-xs">
+                {apiKeys.map((k) => (
+                  <div key={k.id as string} className="flex items-center justify-between py-2.5">
+                    <span>
+                      <strong className="text-white">{k.name as string}</strong> ·{' '}
+                      <span className="tabular-mono text-slate-400">{k.key_prefix as string}...</span>
+                    </span>
+                    <div className="flex items-center gap-4">
+                      <span className="tabular-mono text-slate-400">
+                        {k.requests_this_month as number} reqs
+                      </span>
+                      {!k.revoked_at ? (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await client.revokeApiKey(k.id as string);
+                            refreshBackend();
+                          }}
+                          className="text-red-300 hover:underline"
+                        >
+                          Revoke
+                        </button>
+                      ) : (
+                        <span className="text-red-400">Revoked</span>
                       )}
-                      <Input
-                        type="number"
-                        className="tabular-mono"
-                        min="1"
-                        value={feeRate}
-                        onChange={(e) => setFeeRate(e.target.value)}
-                      />
                     </div>
-                  ) : (
-                    <div className="space-y-1.5">
-                      <label className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
-                        Max Fee Per Gas (Gwei)
-                      </label>
-                      <Input
-                        type="number"
-                        className="tabular-mono"
-                        min="1"
-                        step="0.1"
-                        value={gasPrice}
-                        onChange={(e) => setGasPrice(e.target.value)}
-                      />
-                    </div>
-                  )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
 
-                  <Button className="w-full" onClick={handleBuildSweep}>
-                    {report.chain === 'btc'
-                      ? `Build PSBT (${selectedAddrs.size} selected)`
-                      : `Build Batch Sweep (${selectedAddrs.size} selected)`}
-                  </Button>
-                </CardContent>
-              </Card>
-
-              <Card className="lg:col-span-7">
-                <CardHeader>
-                  <CardTitle>
-                    {report.chain === 'btc' ? 'Unsigned BIP174 PSBT' : 'Unsigned EVM Batch'}
-                  </CardTitle>
-                  <CardDescription>
-                    Ready-to-sign payload with zero private key exposure.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  {!psbtResult && !evmBatchResult && (
-                    <div className="py-10 text-center text-xs text-zinc-500">
-                      Select addresses, enter a fresh destination, and click Build to generate a ready-to-sign payload.
-                    </div>
-                  )}
-
-                  {psbtResult && (
-                    <Tabs defaultValue="base64">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-4 text-xs tabular-mono text-zinc-300">
-                          <span>Inputs: {psbtResult.inputCount}</span>
-                          <span>Size: {psbtResult.estimatedVbytes} vB</span>
-                          <span>Fee: {psbtResult.feeSats} sats</span>
-                          <span className="text-emerald-400">
-                            Swept: {psbtResult.sweptSats} sats
-                          </span>
-                        </div>
-                        <TabsList>
-                          <TabsTrigger value="base64">Base64</TabsTrigger>
-                          <TabsTrigger value="hex">Hex</TabsTrigger>
-                        </TabsList>
-                      </div>
-
-                      <TabsContent value="base64" className="mt-0 space-y-3">
-                        <pre className="max-h-48 overflow-y-auto break-all whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-950 p-3 text-[11.5px] tabular-mono text-zinc-300">
-                          {psbtResult.psbtBase64}
-                        </pre>
-                        <div className="flex flex-wrap gap-2">
-                          <Button
-                            variant="secondary"
-                            onClick={() => copyText('psbt-b64', psbtResult.psbtBase64)}
-                          >
-                            {copiedKey === 'psbt-b64' ? (
-                              <Check className="h-3.5 w-3.5" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" />
-                            )}
-                            {copiedKey === 'psbt-b64' ? 'Copied' : 'Copy Base64'}
-                          </Button>
-                          <Button
-                            onClick={() =>
-                              downloadFile('quantum-hygiene-sweep.psbt', psbtResult.psbtBase64)
-                            }
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                            Download .psbt
-                          </Button>
-                        </div>
-                      </TabsContent>
-
-                      <TabsContent value="hex" className="mt-0 space-y-3">
-                        <pre className="max-h-48 overflow-y-auto break-all whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-950 p-3 text-[11.5px] tabular-mono text-zinc-300">
-                          {psbtResult.psbtHex}
-                        </pre>
-                        <Button
-                          variant="secondary"
-                          onClick={() => copyText('psbt-hex', psbtResult.psbtHex)}
-                        >
-                          {copiedKey === 'psbt-hex' ? (
-                            <Check className="h-3.5 w-3.5" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                          {copiedKey === 'psbt-hex' ? 'Copied' : 'Copy Hex'}
-                        </Button>
-                      </TabsContent>
-                    </Tabs>
-                  )}
-
-                  {evmBatchResult && (
-                    <Tabs defaultValue="txs">
-                      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap gap-4 text-xs tabular-mono text-zinc-300">
-                          <span>Txs: {evmBatchResult.transactions.length}</span>
-                          <span>Gas: {evmBatchResult.gasPriceGwei} Gwei</span>
-                          <span className="text-emerald-400">
-                            Swept: {evmBatchResult.totalSweptFormatted}
-                          </span>
-                        </div>
-                        <TabsList>
-                          <TabsTrigger value="txs">Transactions</TabsTrigger>
-                          <TabsTrigger value="safe">Safe Batch JSON</TabsTrigger>
-                        </TabsList>
-                      </div>
-
-                      {txStatus && (
-                        <div className="mb-3 rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-300">
-                          {txStatus}
-                        </div>
-                      )}
-
-                      <TabsContent value="txs" className="mt-0 space-y-3">
-                        <div className="overflow-x-auto rounded-md border border-zinc-800">
-                          <table className="w-full text-left text-xs">
-                            <thead>
-                              <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-500">
-                                <th className="px-3 py-2 font-medium">From</th>
-                                <th className="px-3 py-2 font-medium">Value</th>
-                                <th className="px-3 py-2 font-medium">Action</th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-zinc-800/70">
-                              {evmBatchResult.transactions.map((tx, idx) => (
-                                <tr key={tx.from}>
-                                  <td className="px-3 py-2.5 tabular-mono text-zinc-200">
-                                    {tx.from}
-                                  </td>
-                                  <td className="px-3 py-2.5 tabular-mono text-zinc-200">
-                                    {tx.valueFormatted}
-                                  </td>
-                                  <td className="px-3 py-2.5">
-                                    <Button
-                                      variant="secondary"
-                                      size="sm"
-                                      disabled={!window.ethereum}
-                                      onClick={() => handleSignEvmTx(idx)}
-                                    >
-                                      Sign in Wallet
-                                    </Button>
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                        </div>
-                      </TabsContent>
-
-                      <TabsContent value="safe" className="mt-0 space-y-3">
-                        <pre className="max-h-48 overflow-y-auto break-all whitespace-pre-wrap rounded-md border border-zinc-800 bg-zinc-950 p-3 text-[11.5px] tabular-mono text-zinc-300">
-                          {JSON.stringify(evmBatchResult.safeBatchJson, null, 2)}
-                        </pre>
-                      </TabsContent>
-
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button
-                          variant="secondary"
-                          onClick={() =>
-                            copyText(
-                              'safe',
-                              JSON.stringify(evmBatchResult.safeBatchJson, null, 2)
-                            )
-                          }
-                        >
-                          {copiedKey === 'safe' ? (
-                            <Check className="h-3.5 w-3.5" />
-                          ) : (
-                            <Copy className="h-3.5 w-3.5" />
-                          )}
-                          {copiedKey === 'safe' ? 'Copied' : 'Copy Safe JSON'}
-                        </Button>
-                        <Button
-                          onClick={() =>
-                            downloadFile(
-                              'quantum-hygiene-evm-sweep.json',
-                              JSON.stringify(evmBatchResult, null, 2),
-                              'application/json'
-                            )
-                          }
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                          Download Batch JSON
-                        </Button>
-                      </div>
-                    </Tabs>
-                  )}
-                </CardContent>
-              </Card>
+          {/* Offline ML-DSA-65 Verifier */}
+          <section className="rounded-lg border border-slate-800 bg-[#142235] p-6 space-y-3">
+            <h2 className="text-lg font-bold text-white">Offline ML-DSA-65 Certificate Verifier</h2>
+            <p className="text-xs text-slate-400">
+              Paste any JSON payload from <code>/v1/attestations/:auditId</code> to verify its SHA3-256 hash chain and NIST FIPS 204 signature in your browser.
+            </p>
+            <textarea
+              rows={4}
+              placeholder='{"report": {...}, "attestation": {"algorithm": "ML-DSA-65", ...}}'
+              value={offlineCertInput}
+              onChange={(e) => setOfflineCertInput(e.target.value)}
+              className="w-full rounded bg-[#0C1522] border border-slate-700 p-3 text-xs tabular-mono text-white"
+            />
+            <div className="flex items-center gap-4">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const parsed = JSON.parse(offlineCertInput) as {
+                      report: ScanReport;
+                      attestation: PqcAttestation;
+                    };
+                    setOfflineCertValid(
+                      verifyPqcAttestation(JSON.stringify(parsed.report), parsed.attestation)
+                    );
+                  } catch {
+                    setOfflineCertValid(false);
+                  }
+                }}
+                className="rounded bg-[#2B8CBE] px-5 py-2 text-xs font-bold text-white"
+              >
+                Verify Signature
+              </button>
+              {offlineCertValid === true && (
+                <span className="text-xs font-bold text-emerald-400">
+                  ✓ VALID NIST FIPS 204 ML-DSA-65 SIGNATURE
+                </span>
+              )}
+              {offlineCertValid === false && (
+                <span className="text-xs font-bold text-red-400">
+                  ✖ INVALID OR TAMPERED PAYLOAD
+                </span>
+              )}
             </div>
-          </>
-        )}
-      </main>
+          </section>
+
+          {/* Recent Hash-Chained Audit Ledger */}
+          {audits.length > 0 && (
+            <section className="space-y-3">
+              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-400">
+                Recent Hash-Chained Audits in SQLite ({audits.length})
+              </h2>
+              <div className="divide-y divide-slate-800 rounded-lg border border-slate-800 bg-[#142235] px-4 text-xs">
+                {audits.slice(0, 10).map((a) => (
+                  <div key={a.id as string} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                    <span className="tabular-mono text-white">{a.id as string}</span>
+                    <span>
+                      {(a.chain as string).toUpperCase()} · Grade{' '}
+                      <strong>{a.hygieneGrade as string}</strong> ({a.exposureScore as number}/100)
+                    </span>
+                    <span className="tabular-mono text-slate-400">
+                      SHA3: {(a.rowHash as string).slice(0, 16)}...
+                    </span>
+                    <a
+                      href={`${API_BASE}/v1/attestations/${a.id as string}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[#38BDF8] hover:underline"
+                    >
+                      View Certificate →
+                    </a>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </main>
+      )}
+
+      {/* ==================== PAGE 6: WHO, WHAT & WHY (EDITORIAL + AUTH) ==================== */}
+      {page === 'about' && (
+        <main className="mx-auto w-full max-w-3xl flex-1 px-5 py-14 space-y-8">
+          <div>
+            <h1 className="text-3xl font-extrabold text-white">Who, What &amp; Why</h1>
+            <p className="mt-3 text-base leading-relaxed text-slate-300">
+              Right now, the most immediate quantum risk to cryptocurrency holders isn&apos;t broken blockchains or broken hash functions—it&apos;s{' '}
+              <strong className="text-white">reused addresses with exposed public keys</strong>.
+            </p>
+          </div>
+
+          <div className="space-y-6 text-sm leading-relaxed text-slate-300">
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                1. Why are spent &amp; reused addresses vulnerable?
+              </h2>
+              <p className="mt-1.5">
+                When you receive Bitcoin at a fresh <code>P2PKH</code> or <code>P2WPKH</code> address—or fund a brand-new Ethereum account with <code>nonce = 0</code>—your public key is hidden behind a 160-bit cryptographic hash. Reversing a hash requires Grover&apos;s algorithm, which remains infeasible. However, the moment you sign an outgoing transaction, your raw{' '}
+                <code>secp256k1</code> public key is broadcast permanently on-chain (in Bitcoin witness/scriptSig data, or recoverable via Ethereum <code>ecrecover</code>), making any remaining or reused balance vulnerable to Shor&apos;s algorithm.
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                2. Why do I supply my own fresh destination address when sweeping?
+              </h2>
+              <p className="mt-1.5">
+                Because Quantum Hygiene is strictly non-custodial. If a website generated a destination address for you, it would have to generate a private key in your browser. Instead, you generate a fresh unused Receive address inside your own hardware wallet (Coldcard, Ledger, Trezor, Sparrow, MetaMask)—or scan an <code>xpub</code> so Quantum Hygiene derives your next unused receive index automatically—and we verify on-chain that it has zero prior spends.
+              </p>
+            </div>
+
+            <div>
+              <h2 className="text-lg font-bold text-white">
+                3. How does Quantum Hygiene use Post-Quantum Cryptography itself?
+              </h2>
+              <p className="mt-1.5">
+                Watch-only public metadata lives in a fast relational SQLite database without heavy at-rest encryption bloat (since zero private keys are ever stored). Application attestations and passwordless session tokens are signed using{' '}
+                <strong>NIST FIPS 204 (ML-DSA-65)</strong>, audit logs are hash-chained with{' '}
+                <strong>SHA3-256</strong>, and sensitive watch-only <code>xpub</code> uploads are sealed in transit with{' '}
+                <strong>Hybrid X25519 + NIST FIPS 203 (ML-KEM-768)</strong>.
+              </p>
+            </div>
+          </div>
+
+          {/* Passwordless Account Sign-In Box */}
+          <div className="rounded-lg border border-slate-800 bg-[#142235] p-6 space-y-3">
+            <h2 className="text-base font-bold text-white">
+              Subscriber Session (Passwordless ML-DSA-65 Token)
+            </h2>
+            {loggedIn ? (
+              <div className="flex items-center justify-between text-xs text-emerald-300">
+                <span>✓ Signed in with active ML-DSA-65 session token</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthToken(null);
+                    setLoggedIn(false);
+                  }}
+                  className="text-slate-300 underline"
+                >
+                  Sign out
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="flex gap-2">
+                  <input
+                    type="email"
+                    placeholder="you@example.com"
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    className="h-10 flex-1 rounded bg-[#0C1522] border border-slate-700 px-3 text-xs text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await client.sendMagicLink(loginEmail);
+                      if (r.devToken) setLoginToken(r.devToken);
+                      setFlashMessage('One-time login token issued.');
+                    }}
+                    className="h-10 rounded bg-slate-700 px-3.5 text-xs font-bold text-white"
+                  >
+                    Send Token
+                  </button>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="One-time token..."
+                    value={loginToken}
+                    onChange={(e) => setLoginToken(e.target.value)}
+                    className="h-10 flex-1 rounded bg-[#0C1522] border border-slate-700 px-3 text-xs tabular-mono text-white"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const r = await client.verifyMagicLink(loginToken);
+                      setAuthToken(r.token);
+                      setLoggedIn(true);
+                      setLoginToken('');
+                      setFlashMessage(`Signed in as ${r.user.email} (${r.tokenAlgorithm}).`);
+                    }}
+                    className="h-10 rounded bg-[#2B8CBE] px-4 text-xs font-bold text-white"
+                  >
+                    Verify
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </main>
+      )}
+
+      {/* Clean HIBP-Style Footer */}
+      <footer className="border-t border-slate-800/80 bg-[#0D1520] px-5 py-8 text-xs text-slate-400">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4">
+          <div>
+            <strong className="text-slate-200">';-- quantum hygiene</strong> — Non-Custodial Public-Key Exposure Checker &amp; Address Rotation
+          </div>
+          <div className="flex items-center gap-5">
+            <span>Zero Private Keys</span>
+            <span>·</span>
+            <span>NIST FIPS 203 &amp; 204</span>
+            <span>·</span>
+            <a
+              href="https://github.com/Gifted87/quantum-hygiene"
+              target="_blank"
+              rel="noreferrer"
+              className="text-[#38BDF8] hover:underline"
+            >
+              GitHub
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

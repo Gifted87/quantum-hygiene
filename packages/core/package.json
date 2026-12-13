@@ -16,6 +16,9 @@
   },
   "dependencies": {
     "@bitcoinerlab/secp256k1": "^1.2.0",
+    "@noble/curves": "^1.9.7",
+    "@noble/hashes": "^1.8.0",
+    "@noble/post-quantum": "^0.8.0",
     "bip32": "^4.0.0",
     "bitcoinjs-lib": "^6.1.7",
     "bs58check": "^3.0.1",

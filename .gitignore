@@ -9,6 +9,9 @@ packages/*/dist/
 *.log
 .DS_Store
 Thumbs.db
+*.db
+*.db-wal
+*.db-shm
 
 # Env
 .env

@@ -17,6 +17,8 @@ export type ExposureReason =
   | 'BTC_SPENT_PUBKEY_EXPOSED'
   | 'P2TR_TWEAKED_PUBKEY'
   | 'EVM_NONCE_GT_ZERO'
+  | 'EVM_EIP7702_DELEGATED_EXPOSED'
+  | 'EVM_CROSS_CHAIN_EXPOSED'
   | 'QUANTUM_SAFE_AT_REST'
   | 'CONTRACT_ACCOUNT'
   | 'EMPTY_ADDRESS';
@@ -31,18 +33,20 @@ export interface BtcUtxo {
     confirmed: boolean;
     block_height?: number;
   };
-  /** Optional raw non-witness tx hex (needed for legacy P2PKH/P2SH PSBT inputs) */
   nonWitnessUtxoHex?: string;
-  /** Optional witnessUtxo scriptPubKey hex */
   scriptPubKeyHex?: string;
-  /** Address this UTXO belongs to */
   address: string;
-  /** Derivation path if derived from xpub */
   derivationPath?: string;
-  /** Compressed pubkey hex if derived from xpub */
   pubkeyHex?: string;
-  /** Master fingerprint hex (4 bytes) if derived from xpub */
   masterFingerprintHex?: string;
+}
+
+export interface Erc20BalanceAudit {
+  symbol: string;
+  contractAddress: string;
+  decimals: number;
+  balanceRaw: string;
+  balanceFormatted: string;
 }
 
 export interface AddressAudit {
@@ -61,6 +65,9 @@ export interface AddressAudit {
   exposureReason: ExposureReason;
   explanation: string;
   utxos?: BtcUtxo[];
+  erc20Balances?: Erc20BalanceAudit[];
+  safeOwners?: string[];
+  crossChainExposedNetworks?: string[];
 }
 
 export interface ScanReport {
@@ -100,6 +107,8 @@ export interface BtcPsbtResult {
   destinationAddresses: BtcPsbtOutput[];
   skippedDustUtxos: number;
   warnings: string[];
+  sourceAddress?: string;
+  payloadSha3?: string;
 }
 
 export interface EvmUnsignedTx {
@@ -107,18 +116,20 @@ export interface EvmUnsignedTx {
   to: string;
   valueWei: string;
   valueFormatted: string;
+  assetSymbol?: string;
+  dataHex?: string;
   nonce: number;
   chainId: number;
   gasLimit: string;
   maxFeePerGasWei: string;
   maxPriorityFeePerGasWei: string;
   type: 2;
-  /** EIP-1193 / MetaMask eth_sendTransaction compatible params */
   walletRequestParams: {
     from: string;
     to: string;
     value: string;
     gas: string;
+    data?: string;
   };
 }
 
@@ -145,4 +156,54 @@ export interface EvmBatchSweepResult {
   totalGasCostWei: string;
   gasPriceGwei: string;
   warnings: string[];
+}
+
+export interface DestinationFreshnessResult {
+  address: string;
+  chain: Chain;
+  network: string;
+  isFresh: boolean;
+  outgoingCount: number;
+  incomingCount?: number;
+  reason: string;
+}
+
+export interface SmartInputDetection {
+  chain: Chain;
+  network: BtcNetwork | EvmNetwork;
+  mode: 'xpub' | 'descriptor' | 'addresses' | 'ens';
+  values: string[];
+  masterFingerprintHex?: string;
+}
+
+export interface MlDsaKeyPair {
+  algorithm: 'ML-DSA-65';
+  publicKeyHex: string;
+  secretKeyHex: string;
+}
+
+export interface HybridKemKeyPair {
+  algorithm: 'X25519+ML-KEM-768';
+  x25519PublicKeyHex: string;
+  x25519SecretKeyHex: string;
+  mlKemPublicKeyHex: string;
+  mlKemSecretKeyHex: string;
+}
+
+export interface HybridKemEnvelope {
+  algorithm: 'X25519+ML-KEM-768+AES-256-GCM';
+  ephemeralX25519PubHex: string;
+  kemCiphertextHex: string;
+  ivHex: string;
+  ciphertextHex: string;
+}
+
+export interface PqcAttestation {
+  algorithm: 'ML-DSA-65';
+  hashAlgorithm: 'SHA3-256';
+  prevHash: string;
+  rowHash: string;
+  signatureHex: string;
+  publicKeyHex: string;
+  signedAt: string;
 }
