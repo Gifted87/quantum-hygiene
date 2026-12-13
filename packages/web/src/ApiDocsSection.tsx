@@ -233,11 +233,11 @@ print("Server verified:", cert["verified"], "Algo:", cert["attestation"]["algori
   return (
     <section className="space-y-6">
       {/* Overview Strip */}
-      <div className="rounded-lg border border-slate-800 bg-[#142235] p-6 space-y-4">
+      <div className="rounded-lg border border-slate-800 bg-[#142235] p-4 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
+          <div className="min-w-0">
             <h2 className="text-lg font-bold text-white">Developer API Reference</h2>
-            <p className="mt-1 text-xs text-slate-300">
+            <p className="mt-1 text-xs text-slate-300 break-all">
               Base URL:{' '}
               <code className="rounded bg-[#0B131E] px-2 py-0.5 text-[#38BDF8] tabular-mono">
                 {origin}
@@ -303,12 +303,12 @@ print("Server verified:", cert["verified"], "Algo:", cert["attestation"]["algori
           return (
             <article
               key={copyKey}
-              className="rounded-lg border border-slate-800 bg-[#142235] p-5 space-y-3"
+              className="rounded-lg border border-slate-800 bg-[#142235] p-4 sm:p-5 space-y-3 min-w-0"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span
-                    className={`rounded px-2 py-0.5 text-[11px] font-extrabold tabular-mono ${
+                    className={`rounded px-2 py-0.5 text-[11px] font-extrabold tabular-mono shrink-0 ${
                       ep.method === 'GET'
                         ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
                         : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
@@ -316,7 +316,7 @@ print("Server verified:", cert["verified"], "Algo:", cert["attestation"]["algori
                   >
                     {ep.method}
                   </span>
-                  <code className="tabular-mono text-sm font-bold text-white">{ep.path}</code>
+                  <code className="tabular-mono text-xs sm:text-sm font-bold text-white break-all">{ep.path}</code>
                 </div>
                 <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
                   {ep.auth}

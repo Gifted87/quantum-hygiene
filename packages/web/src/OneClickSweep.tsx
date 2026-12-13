@@ -465,11 +465,11 @@ export function OneClickSweep({
   const currentStep = step3Ready ? 3 : destination.trim().length > 10 ? 2 : 1;
 
   return (
-    <div className="mx-auto mt-7 max-w-3xl rounded-lg border border-slate-700/80 bg-[#132032] p-5 sm:p-6 text-left shadow-2xl space-y-5">
+    <div className="mx-auto mt-6 sm:mt-7 max-w-3xl rounded-lg border border-slate-700/80 bg-[#132032] p-4 sm:p-6 text-left shadow-2xl space-y-5">
       {/* Header + Plain-English Visual Concept */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-4">
-        <div>
-          <h3 className="text-lg font-extrabold text-white">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-800 pb-4">
+        <div className="min-w-0">
+          <h3 className="text-base sm:text-lg font-extrabold text-white">
             How to fix this in 3 easy steps
           </h3>
           <p className="mt-0.5 text-xs text-slate-300">
@@ -479,7 +479,7 @@ export function OneClickSweep({
         </div>
 
         {/* Visual Mini-Diagram: Old Exposed -> Fresh Safe */}
-        <div className="flex items-center gap-2 rounded-md border border-slate-700/70 bg-[#0D1726] px-3 py-1.5 text-[11px] font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 rounded-md border border-slate-700/70 bg-[#0D1726] px-2.5 sm:px-3 py-1.5 text-[11px] font-semibold">
           <span className="text-red-300">Old (Key Exposed)</span>
           <span className="text-slate-500">──▶</span>
           <span className="text-emerald-300">New (Key Hidden)</span>
@@ -487,7 +487,7 @@ export function OneClickSweep({
       </div>
 
       {/* 3-Step Visual Progress Bar */}
-      <div className="grid grid-cols-3 gap-2 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
         {[
           { num: 1, title: 'Pick wallet & get new address' },
           { num: 2, title: report.chain === 'btc' && btcMethod === 'direct' ? 'Verify address is safe' : 'Verify & build sweep' },
@@ -536,14 +536,14 @@ export function OneClickSweep({
           )}
         </div>
 
-        <div className="flex flex-wrap gap-1.5">
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
           {report.chain === 'btc'
             ? (Object.values(BTC_WALLET_GUIDES) as WalletGuide[]).map((w) => (
                 <button
                   key={w.id}
                   type="button"
                   onClick={() => selectBtcWallet(w.id as BtcWalletId)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`rounded-md px-3 py-2 sm:py-1.5 text-xs font-bold transition-colors ${
                     btcWallet === w.id
                       ? 'bg-[#2B8CBE] text-white shadow'
                       : 'bg-[#0D1726] text-slate-300 border border-slate-700 hover:border-slate-500'
@@ -557,7 +557,7 @@ export function OneClickSweep({
                   key={w.id}
                   type="button"
                   onClick={() => setEvmWallet(w.id as EvmWalletId)}
-                  className={`rounded-md px-3 py-1.5 text-xs font-bold transition-colors ${
+                  className={`rounded-md px-3 py-2 sm:py-1.5 text-xs font-bold transition-colors ${
                     evmWallet === w.id
                       ? 'bg-[#2B8CBE] text-white shadow'
                       : 'bg-[#0D1726] text-slate-300 border border-slate-700 hover:border-slate-500'
@@ -591,14 +591,14 @@ export function OneClickSweep({
           </span>
 
           {report.chain === 'btc' && (
-            <div className="inline-flex rounded-md border border-slate-700 bg-[#0D1726] p-0.5 text-[11px]">
+            <div className="flex w-full sm:w-auto rounded-md border border-slate-700 bg-[#0D1726] p-0.5 text-[11px]">
               <button
                 type="button"
                 onClick={() => {
                   setBtcMethod('direct');
                   setPsbts([]);
                 }}
-                className={`rounded px-2.5 py-1 font-bold transition-colors ${
+                className={`flex-1 sm:flex-initial rounded px-2.5 py-1.5 sm:py-1 font-bold transition-colors ${
                   btcMethod === 'direct'
                     ? 'bg-[#2B8CBE] text-white'
                     : 'text-slate-400 hover:text-white'
@@ -609,13 +609,13 @@ export function OneClickSweep({
               <button
                 type="button"
                 onClick={() => setBtcMethod('psbt')}
-                className={`rounded px-2.5 py-1 font-bold transition-colors ${
+                className={`flex-1 sm:flex-initial rounded px-2.5 py-1.5 sm:py-1 font-bold transition-colors ${
                   btcMethod === 'psbt'
                     ? 'bg-[#2B8CBE] text-white'
                     : 'text-slate-400 hover:text-white'
                 }`}
               >
-                Advanced (Unsigned .PSBT)
+                Advanced (.PSBT)
               </button>
             </div>
           )}
@@ -624,7 +624,7 @@ export function OneClickSweep({
         <div className="flex flex-col sm:flex-row overflow-hidden rounded-md shadow-md">
           <input
             type="text"
-            className="h-12 flex-1 bg-white px-4 text-sm text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
+            className="h-12 min-w-0 flex-1 bg-white px-4 text-sm text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
             placeholder={
               report.chain === 'btc'
                 ? 'Paste your new bc1q... Receive address here'

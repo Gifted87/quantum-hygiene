@@ -38,6 +38,7 @@ function ConfettiBurst() {
 
 export default function App() {
   const [page, setPage] = useState<Page>('home');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Primary HIBP Search State
   const [query, setQuery] = useState('');
@@ -272,14 +273,17 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#111A26] text-slate-100">
+    <div className="min-h-screen flex flex-col bg-[#111A26] text-slate-100 overflow-x-hidden">
       {/* Top HIBP Global Navigation Bar */}
-      <header className="border-b border-slate-800/90 bg-[#0D1520]">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-5 py-3.5">
+      <header className="border-b border-slate-800/90 bg-[#0D1520] sticky top-0 z-30">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-4 px-4 sm:px-5 py-3.5">
           <button
             type="button"
-            onClick={() => setPage('home')}
-            className="flex items-center gap-2.5 text-left hover:opacity-90"
+            onClick={() => {
+              setPage('home');
+              setMobileMenuOpen(false);
+            }}
+            className="flex items-center gap-2.5 text-left hover:opacity-90 shrink-0"
           >
             <img src="/favicon.svg" alt="Quantum Hygiene logo" className="h-7 w-7 rounded-md" />
             <span className="text-base font-extrabold tracking-tight text-white">
@@ -287,7 +291,8 @@ export default function App() {
             </span>
           </button>
 
-          <nav className="flex flex-wrap items-center gap-1 sm:gap-5 text-sm font-medium">
+          {/* Desktop Navigation */}
+          <nav className="hidden md:flex items-center gap-5 text-sm font-medium">
             {navLinks.map((item) => (
               <button
                 key={item.id}
@@ -307,7 +312,51 @@ export default function App() {
               </button>
             ))}
           </nav>
+
+          {/* Mobile Hamburger Button */}
+          <button
+            type="button"
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="md:hidden inline-flex h-10 w-10 items-center justify-center rounded-md border border-slate-700/80 bg-[#132032] text-slate-200 hover:text-white"
+          >
+            {mobileMenuOpen ? (
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path strokeLinecap="round" d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            ) : (
+              <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path strokeLinecap="round" d="M4 7h16M4 12h16M4 17h16" />
+              </svg>
+            )}
+          </button>
         </div>
+
+        {/* Mobile Dropdown Navigation Drawer */}
+        {mobileMenuOpen && (
+          <nav className="md:hidden border-t border-slate-800 bg-[#0D1520] px-4 py-3 flex flex-col gap-1">
+            {navLinks.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setPage(item.id);
+                  setMobileMenuOpen(false);
+                  setSearchError(null);
+                  setFlashMessage(null);
+                }}
+                className={`w-full text-left rounded-md px-3 py-2.5 text-sm font-semibold transition-colors ${
+                  page === item.id
+                    ? 'bg-[#14253B] text-[#38BDF8]'
+                    : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
+          </nav>
+        )}
       </header>
 
       {/* Flash & Error Notifications */}
@@ -334,32 +383,32 @@ export default function App() {
       {page === 'home' && (
         <main className="flex-1">
           {/* Iconic Centered HIBP Hero Stage */}
-          <section className="hibp-stage px-5 pt-14 pb-16 text-center">
+          <section className="hibp-stage px-4 sm:px-5 pt-10 pb-12 sm:pt-14 sm:pb-16 text-center">
             <div className="mx-auto max-w-3xl">
-              <h1 className="text-4xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
+              <h1 className="text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white">
                 quantum hygiene
               </h1>
-              <p className="mt-4 text-base sm:text-lg text-slate-300 font-normal">
+              <p className="mt-3 sm:mt-4 text-sm sm:text-lg text-slate-300 font-normal px-1">
                 Check if your Bitcoin or Ethereum address has an exposed public key on-chain
               </p>
 
-              {/* Giant Fused Input + "exposed?" Button */}
+              {/* Giant Fused Input + "exposed?" Button (stacks cleanly on mobile) */}
               <form
                 onSubmit={handleSearchSubmit}
-                className="mx-auto mt-8 flex max-w-2xl overflow-hidden rounded-md shadow-2xl ring-1 ring-white/15"
+                className="mx-auto mt-6 sm:mt-8 flex flex-col sm:flex-row max-w-2xl overflow-hidden rounded-md shadow-2xl ring-1 ring-white/15"
               >
                 <input
                   type="text"
                   aria-label="Bitcoin address, xpub, Ethereum address, or ENS name"
-                  placeholder="Bitcoin address, xpub, 0x Ethereum address, or vitalik.eth"
+                  placeholder="BTC address, xpub, 0x address, or vitalik.eth"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  className="h-14 sm:h-16 flex-1 bg-white px-5 text-base sm:text-lg text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
+                  className="h-13 sm:h-16 min-w-0 flex-1 bg-white px-4 sm:px-5 py-3.5 text-sm sm:text-lg text-slate-900 placeholder:text-slate-400 tabular-mono focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={checking}
-                  className="h-14 sm:h-16 bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 px-6 sm:px-9 text-lg sm:text-xl font-bold text-white transition-colors whitespace-nowrap"
+                  className="h-12 sm:h-16 bg-[#2B8CBE] hover:bg-[#2377A3] disabled:opacity-60 px-6 sm:px-9 text-base sm:text-xl font-bold text-white transition-colors whitespace-nowrap"
                 >
                   {checking ? 'checking...' : 'exposed?'}
                 </button>
@@ -470,15 +519,15 @@ export default function App() {
 
                     <form
                       onSubmit={handleSubscribeSubmit}
-                      className="mx-auto mt-6 flex max-w-lg overflow-hidden rounded-md shadow-lg"
+                      className="mx-auto mt-6 flex flex-col sm:flex-row max-w-lg overflow-hidden rounded-md shadow-lg"
                     >
                       <input
                         type="email"
                         required
-                        placeholder="Enter email to get alerted if this address ever becomes exposed"
+                        placeholder="Email for exposure alerts"
                         value={notifyEmail}
                         onChange={(e) => setNotifyEmail(e.target.value)}
-                        className="h-11 flex-1 bg-white px-4 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none"
+                        className="h-11 min-w-0 flex-1 bg-white px-4 text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none"
                       />
                       <button
                         type="submit"
@@ -524,9 +573,9 @@ export default function App() {
                 <div className="divide-y divide-slate-800/80">
                   {report.addresses.map((a) => (
                     <article key={a.address} className="py-7 flex flex-col sm:flex-row gap-5">
-                      {/* Left 80px Script Emblem (HIBP Breach Logo Style) */}
+                      {/* Left Script Emblem (compact horizontal pill on mobile, 80px square on desktop) */}
                       <div
-                        className={`h-20 w-24 shrink-0 rounded-lg border flex flex-col items-center justify-center ${
+                        className={`rounded-lg border flex flex-row items-center justify-between px-3.5 py-2 sm:h-20 sm:w-24 sm:shrink-0 sm:flex-col sm:justify-center sm:px-2 ${
                           a.pubkeyExposed
                             ? 'border-red-500/40 bg-red-950/40 text-red-300'
                             : 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300'
@@ -535,7 +584,7 @@ export default function App() {
                         <span className="text-xs uppercase font-bold tracking-wider opacity-75">
                           {a.chain}
                         </span>
-                        <span className="mt-0.5 tabular-mono text-sm font-extrabold text-white">
+                        <span className="sm:mt-0.5 tabular-mono text-sm font-extrabold text-white">
                           {a.scriptOrAccountType.slice(0, 8)}
                         </span>
                       </div>
@@ -602,10 +651,10 @@ export default function App() {
           )}
 
           {/* HIBP-Style Full-Width 4 Big Numbers Strip */}
-          <section className="border-y border-slate-800 bg-[#0D1520] px-5 py-10">
-            <div className="mx-auto grid max-w-5xl grid-cols-2 md:grid-cols-4 gap-8 text-center">
+          <section className="border-y border-slate-800 bg-[#0D1520] px-4 sm:px-5 py-8 sm:py-10">
+            <div className="mx-auto grid max-w-5xl grid-cols-2 md:grid-cols-4 gap-5 sm:gap-8 text-center">
               <div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-white tabular-mono">
+                <div className="text-2xl sm:text-4xl font-extrabold text-white tabular-mono">
                   ~33%
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
@@ -613,7 +662,7 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-white tabular-mono">
+                <div className="text-2xl sm:text-4xl font-extrabold text-white tabular-mono">
                   {stats.totalAddressesChecked.toLocaleString()}
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
@@ -621,7 +670,7 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-[#38BDF8] tabular-mono">
+                <div className="text-2xl sm:text-4xl font-extrabold text-[#38BDF8] tabular-mono">
                   {btcFees ? `${btcFees.halfHourFee} sat/vB` : 'Live'}
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
@@ -629,7 +678,7 @@ export default function App() {
                 </div>
               </div>
               <div>
-                <div className="text-3xl sm:text-4xl font-extrabold text-white tabular-mono">
+                <div className="text-2xl sm:text-4xl font-extrabold text-white tabular-mono">
                   FIPS 204
                 </div>
                 <div className="mt-1 text-xs sm:text-sm text-slate-400">
@@ -1252,13 +1301,13 @@ export default function App() {
       )}
 
       {/* Clean HIBP-Style Footer */}
-      <footer className="border-t border-slate-800/80 bg-[#0D1520] px-5 py-8 text-xs text-slate-400">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-2">
+      <footer className="border-t border-slate-800/80 bg-[#0D1520] px-4 sm:px-5 py-7 sm:py-8 text-xs text-slate-400">
+        <div className="mx-auto flex max-w-5xl flex-col sm:flex-row items-center justify-between gap-4 text-center sm:text-left">
+          <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
             <img src="/favicon.svg" alt="" className="h-5 w-5 rounded" />
             <strong className="text-slate-200">quantum hygiene</strong> — Non-Custodial Public-Key Exposure Checker &amp; Address Rotation
           </div>
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-5">
             <span>Zero Private Keys</span>
             <span>·</span>
             <span>NIST FIPS 203 &amp; 204</span>
