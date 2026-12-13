@@ -82,14 +82,32 @@ export class SqliteDriver implements SqlDriver {
   }
 }
 
+/**
+ * Safely URL-encodes Postgres passwords that contain unescaped special characters
+ * (such as `@`, `#`, `?`, `/`, `%`, `[`, `]`) so `pg` never throws ERR_INVALID_URL.
+ */
+export function normalizePostgresUrl(raw: string): string {
+  const clean = raw.trim().replace(/^['"]|['"]$/g, '');
+  try {
+    new URL(clean);
+    return clean;
+  } catch {
+    const match = clean.match(/^(postgres(?:ql)?:\/\/)([^:]+):(.+)@([^@]+)$/i);
+    if (!match) return clean;
+    const [, scheme, user, pass, hostAndPath] = match;
+    return `${scheme}${user}:${encodeURIComponent(pass)}@${hostAndPath}`;
+  }
+}
+
 export class PostgresDriver implements SqlDriver {
   public readonly dialect = 'postgres' as const;
   private readonly pool: pg.Pool;
 
   constructor(connectionString: string) {
-    const isLocal = /localhost|127\.0\.0\.1/i.test(connectionString);
+    const normalized = normalizePostgresUrl(connectionString);
+    const isLocal = /localhost|127\.0\.0\.1/i.test(normalized);
     this.pool = new pg.Pool({
-      connectionString,
+      connectionString: normalized,
       max: 5,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 15_000,
